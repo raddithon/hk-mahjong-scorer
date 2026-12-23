@@ -222,7 +222,11 @@ export function simplifyDebts(balances: Record<string, number>): Settlement[] {
 
 export function formatMoney(amount: number, showSign = false): string {
   const abs = Math.abs(amount);
-  const formatted = Number.isInteger(abs) ? String(abs) : abs.toFixed(2).replace(/\.?0+$/, '');
+  const hasFraction = !Number.isInteger(abs);
+  const formatted = abs.toLocaleString('en-US', {
+    minimumFractionDigits: 0,
+    maximumFractionDigits: hasFraction ? 2 : 0,
+  });
   if (amount < 0) return `-$${formatted}`;
   if (amount > 0 && showSign) return `+$${formatted}`;
   return `$${formatted}`;

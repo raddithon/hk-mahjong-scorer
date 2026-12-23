@@ -42,12 +42,16 @@ export default function SetupPage() {
     () => null
   );
   const existingMatch = useMemo(() => parseMatch(rawSavedMatch), [rawSavedMatch]);
+  const hasInProgressMatch = Boolean(
+    existingMatch && existingMatch.rounds.length > 0
+  );
 
   const [players, setPlayers] = useState<Player[]>(INITIAL_PLAYERS);
   const [maxFaan, setMaxFaan] = useState<MaxFaan>(8);
   const [maxMoney, setMaxMoney] = useState<MaxMoney>(64);
   const [progression, setProgression] = useState<Progression>('half');
   const [discardRule, setDiscardRule] = useState<DiscardRule>('full');
+  const [confirmOverwrite, setConfirmOverwrite] = useState(false);
 
   const payoutRows = useMemo(
     () =>
@@ -194,7 +198,7 @@ export default function SetupPage() {
                   onChange={(e) => handleNameChange(player.id, e.target.value)}
                   placeholder={`${t.playerPlaceholder} ${idx + 1}`}
                   maxLength={16}
-                  className="w-full rounded-lg border border-emerald-700 bg-emerald-900/70 px-3 py-2 text-sm font-medium text-white placeholder:text-emerald-300/40 focus:border-amber-300 focus:outline-none"
+                  className="w-full rounded-lg border border-emerald-700 bg-emerald-900/70 px-3 py-2 text-base font-medium text-white placeholder:text-emerald-300/40 focus:border-amber-300 focus:outline-none"
                 />
                 {player.seat === 'E' && (
                   <span className="shrink-0 rounded-md bg-amber-400 px-2 py-1 text-xs font-bold text-emerald-950">
@@ -271,7 +275,7 @@ export default function SetupPage() {
                     : 'border border-emerald-700 bg-emerald-950/70 text-emerald-100 hover:bg-emerald-800'
                 }`}
               >
-                ${option}
+                {formatMoney(option)}
               </button>
             ))}
           </div>
@@ -398,15 +402,38 @@ export default function SetupPage() {
       </section>
 
       {/* Fixed Bottom Action */}
-      <div className="fixed inset-x-0 bottom-0 border-t border-emerald-800/80 bg-emerald-950/95 px-4 py-3 backdrop-blur">
+      <div className="fixed inset-x-0 bottom-0 border-t border-emerald-800/80 bg-emerald-950/95 px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] backdrop-blur">
         <div className="mx-auto max-w-md">
-          <button
-            type="button"
-            onClick={handleStartGame}
-            className="w-full rounded-xl bg-amber-400 py-3.5 text-base font-bold text-emerald-950 shadow-lg transition hover:bg-amber-300 active:scale-[0.98]"
-          >
-            {t.startGame}
-          </button>
+          {confirmOverwrite ? (
+            <div className="grid grid-cols-3 gap-2">
+              <button
+                type="button"
+                onClick={() => setConfirmOverwrite(false)}
+                className="rounded-xl border border-emerald-700 bg-emerald-900 py-3.5 text-sm font-semibold text-emerald-200 hover:bg-emerald-800"
+              >
+                {t.cancel}
+              </button>
+              <button
+                type="button"
+                onClick={handleStartGame}
+                className="col-span-2 rounded-xl bg-rose-500 py-3.5 text-base font-bold text-white shadow-lg transition hover:bg-rose-400 active:scale-[0.98]"
+              >
+                {isZh ? '覆蓋並開新局' : 'Overwrite & Start'}
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={() =>
+                hasInProgressMatch
+                  ? setConfirmOverwrite(true)
+                  : handleStartGame()
+              }
+              className="w-full rounded-xl bg-amber-400 py-3.5 text-base font-bold text-emerald-950 shadow-lg transition hover:bg-amber-300 active:scale-[0.98]"
+            >
+              {t.startGame}
+            </button>
+          )}
         </div>
       </div>
     </main>

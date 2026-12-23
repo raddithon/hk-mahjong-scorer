@@ -462,7 +462,7 @@ export function RecordRoundModal({
                         }))
                       }
                       placeholder="0"
-                      className="w-24 rounded-lg border border-emerald-700 bg-emerald-950 px-3 py-1.5 text-right text-sm font-semibold text-white tabular-nums placeholder:text-emerald-300/30 focus:border-amber-300 focus:outline-none"
+                      className="w-24 rounded-lg border border-emerald-700 bg-emerald-950 px-3 py-1.5 text-right text-base font-semibold text-white tabular-nums placeholder:text-emerald-300/30 focus:border-amber-300 focus:outline-none"
                     />
                   </div>
                 ))}
@@ -513,13 +513,13 @@ export function RecordRoundModal({
                   ? '例：清一色 / 槓上開花 / 詐糊'
                   : 'e.g. Full flush / Kong / Penalty'
               }
-              className="w-full rounded-xl border border-emerald-700 bg-emerald-900/60 px-3 py-2 text-sm text-white placeholder:text-emerald-300/35 focus:border-amber-300 focus:outline-none"
+              className="w-full rounded-xl border border-emerald-700 bg-emerald-900/60 px-3 py-2 text-base text-white placeholder:text-emerald-300/35 focus:border-amber-300 focus:outline-none"
             />
           </div>
         </div>
 
         {/* Footer CTA */}
-        <div className="border-t border-emerald-800 bg-emerald-950 px-5 py-3.5">
+        <div className="border-t border-emerald-800 bg-emerald-950 px-5 pt-3.5 pb-[max(0.875rem,env(safe-area-inset-bottom))]">
           <button
             type="button"
             disabled={!canSave}

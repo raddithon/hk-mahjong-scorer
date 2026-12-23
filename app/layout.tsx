@@ -1,4 +1,4 @@
-import type { Metadata } from 'next';
+import type { Metadata, Viewport } from 'next';
 import { Geist, Geist_Mono } from 'next/font/google';
 import { LangProvider } from '@/components/LangProvider';
 import './globals.css';
@@ -16,6 +16,11 @@ const geistMono = Geist_Mono({
 export const metadata: Metadata = {
   title: '廣東麻雀計分 | HK Mahjong Scorer',
   description: 'Bilingual Hong Kong Mahjong score calculator (三番起糊 · 中文/EN)',
+};
+
+export const viewport: Viewport = {
+  themeColor: '#022c22',
+  viewportFit: 'cover',
 };
 
 export default function RootLayout({

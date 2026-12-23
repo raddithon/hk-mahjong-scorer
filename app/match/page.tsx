@@ -153,13 +153,13 @@ export default function MatchPage() {
     handleCloseModal();
   }
 
-  function handleDeleteRound(roundId: string) {
+  function handleDeleteRound(roundId: string, now: number) {
     if (!match) return;
     const filtered = match.rounds.filter((r) => r.id !== roundId);
     saveMatch({
       ...match,
       rounds: recalculateRoundMetadata(sortedPlayers, filtered),
-      updatedAt: Date.now(),
+      updatedAt: now,
     });
     setConfirmDeleteId(null);
   }
@@ -212,7 +212,7 @@ export default function MatchPage() {
           <div className="flex items-center justify-between rounded-xl border border-emerald-800 bg-emerald-900/60 px-3.5 py-2.5 text-xs text-emerald-200">
             <span className="tabular-nums">
               {match.config.maxFaan}
-              {t.faanUnit} · ${match.config.maxMoney} ·{' '}
+              {t.faanUnit} · {formatMoney(match.config.maxMoney)} ·{' '}
               {match.config.progression === 'half'
                 ? t.halfDoubling
                 : t.fullDoubling}{' '}
@@ -429,7 +429,9 @@ export default function MatchPage() {
                             <>
                               <button
                                 type="button"
-                                onClick={() => handleDeleteRound(round.id)}
+                                onClick={() =>
+                                  handleDeleteRound(round.id, Date.now())
+                                }
                                 className="rounded-md bg-rose-500 px-2 py-0.5 text-[11px] font-semibold text-white hover:bg-rose-400 active:scale-95"
                               >
                                 {isZh ? '確認刪除' : 'Confirm'}
@@ -519,7 +521,7 @@ export default function MatchPage() {
 
       {/* Fixed Bottom Action */}
       {match && tableState && (
-        <div className="fixed inset-x-0 bottom-0 border-t border-emerald-800/80 bg-emerald-950/95 px-4 py-3 backdrop-blur">
+        <div className="fixed inset-x-0 bottom-0 border-t border-emerald-800/80 bg-emerald-950/95 px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] backdrop-blur">
           <div className="mx-auto grid max-w-md grid-cols-3 gap-2">
             <Link
               href="/summary"

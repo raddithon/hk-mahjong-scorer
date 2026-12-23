@@ -10,6 +10,7 @@ import {
   isZeroSum,
   type MatchConfig,
   type Player,
+  type Round,
   type RoundType,
 } from '@/lib/scoring';
 
@@ -25,6 +26,7 @@ export interface NewRoundPayload {
 interface RecordRoundModalProps {
   players: Player[];
   config: MatchConfig;
+  initialRound?: Round;
   onClose: () => void;
   onSave: (payload: NewRoundPayload) => void;
 }
@@ -54,21 +56,40 @@ function parseManualValue(raw: string): { value: number; valid: boolean } {
 export function RecordRoundModal({
   players,
   config,
+  initialRound,
   onClose,
   onSave,
 }: RecordRoundModalProps) {
   const { lang, t } = useLang();
   const isZh = lang === 'zh-HK';
+  const isEditing = Boolean(initialRound);
 
-  const [tab, setTab] = useState<'faan' | 'manual'>('faan');
-  const [faanType, setFaanType] =
-    useState<Exclude<RoundType, 'manual'>>('discard');
-  const [winnerId, setWinnerId] = useState<string>(players[0]?.id ?? '');
-  const [loserId, setLoserId] = useState<string>('');
-  const [faan, setFaan] = useState<number>(config.minFaan);
-  const [note, setNote] = useState<string>('');
+  const [tab, setTab] = useState<'faan' | 'manual'>(
+    initialRound?.type === 'manual' ? 'manual' : 'faan'
+  );
+  const [faanType, setFaanType] = useState<Exclude<RoundType, 'manual'>>(
+    initialRound && initialRound.type !== 'manual'
+      ? initialRound.type
+      : 'discard'
+  );
+  const [winnerId, setWinnerId] = useState<string>(
+    initialRound?.winnerId ?? players[0]?.id ?? ''
+  );
+  const [loserId, setLoserId] = useState<string>(initialRound?.loserId ?? '');
+  const [faan, setFaan] = useState<number>(
+    initialRound?.faan ?? config.minFaan
+  );
+  const [note, setNote] = useState<string>(initialRound?.note ?? '');
   const [manualInputs, setManualInputs] = useState<Record<string, string>>(() =>
-    Object.fromEntries(players.map((p) => [p.id, '']))
+    Object.fromEntries(
+      players.map((p) => {
+        if (initialRound?.type === 'manual') {
+          const val = initialRound.deltas[p.id] ?? 0;
+          return [p.id, val === 0 ? '' : String(val)];
+        }
+        return [p.id, ''];
+      })
+    )
   );
 
   const faanOptions = useMemo(() => {
@@ -180,7 +201,13 @@ export function RecordRoundModal({
       <div className="flex max-h-[90vh] w-full max-w-md flex-col overflow-hidden rounded-t-3xl border border-emerald-700 bg-emerald-950 shadow-2xl sm:rounded-2xl">
         {/* Header */}
         <div className="flex items-center justify-between border-b border-emerald-800 px-5 py-4">
-          <h2 className="text-lg font-bold text-white">{t.recordRound}</h2>
+          <h2 className="text-lg font-bold text-white">
+            {isEditing
+              ? isZh
+                ? `編輯第 #${initialRound?.roundNumber} 局`
+                : `Edit Round #${initialRound?.roundNumber}`
+              : t.recordRound}
+          </h2>
           <button
             type="button"
             onClick={onClose}
@@ -220,7 +247,6 @@ export function RecordRoundModal({
         <div className="flex-1 space-y-5 overflow-y-auto px-5 py-4">
           {tab === 'faan' ? (
             <>
-              {/* Outcome Type */}
               <div>
                 <div className="grid grid-cols-4 gap-1.5">
                   {FAAN_ROUND_TYPES.map((typeOption) => (
@@ -333,7 +359,8 @@ export function RecordRoundModal({
                         {t.faan}
                       </p>
                       <span className="text-[11px] text-amber-300/90 tabular-nums">
-                        {t.roundTypes.discard}: {formatMoney(currentDiscardPayout)}
+                        {t.roundTypes.discard}:{' '}
+                        {formatMoney(currentDiscardPayout)}
                       </span>
                     </div>
                     <div className="grid grid-cols-4 gap-1.5">
@@ -482,7 +509,9 @@ export function RecordRoundModal({
               onChange={(e) => setNote(e.target.value)}
               maxLength={40}
               placeholder={
-                isZh ? '例：清一色 / 槓上開花 / 詐糊' : 'e.g. Full flush / Kong / Penalty'
+                isZh
+                  ? '例：清一色 / 槓上開花 / 詐糊'
+                  : 'e.g. Full flush / Kong / Penalty'
               }
               className="w-full rounded-xl border border-emerald-700 bg-emerald-900/60 px-3 py-2 text-sm text-white placeholder:text-emerald-300/35 focus:border-amber-300 focus:outline-none"
             />
@@ -501,7 +530,7 @@ export function RecordRoundModal({
                 : 'cursor-not-allowed bg-emerald-900 text-emerald-500'
             }`}
           >
-            {t.confirm}
+            {isEditing ? (isZh ? '儲存修改' : 'Save Changes') : t.confirm}
           </button>
         </div>
       </div>

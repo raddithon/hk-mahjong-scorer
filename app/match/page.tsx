@@ -22,6 +22,24 @@ import {
 } from '@/lib/storage';
 import { getSortedPlayersBySeat, getTableState } from '@/lib/table';
 
+function recalculateRoundMetadata(
+  players: Player[],
+  rawRounds: Round[]
+): Round[] {
+  const rebuilt: Round[] = [];
+  for (const round of rawRounds) {
+    const state = getTableState(players, rebuilt);
+    rebuilt.push({
+      ...round,
+      roundNumber: rebuilt.length + 1,
+      prevailingWind: state.prevailingWind,
+      dealerId: state.dealerId,
+      streak: state.streak,
+    });
+  }
+  return rebuilt;
+}
+
 export default function MatchPage() {
   const { isReady, lang, t } = useLang();
   const isZh = lang === 'zh-HK';
@@ -34,6 +52,8 @@ export default function MatchPage() {
   const match = useMemo(() => parseMatch(rawSavedMatch), [rawSavedMatch]);
 
   const [isModalOpen, setIsModalOpen] = useState(false);
+  const [editingRound, setEditingRound] = useState<Round | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [showPayouts, setShowPayouts] = useState(false);
 
   const sortedPlayers = useMemo(
@@ -69,30 +89,79 @@ export default function MatchPage() {
     [match]
   );
 
+  function handleOpenNewRound() {
+    setEditingRound(null);
+    setIsModalOpen(true);
+  }
+
+  function handleOpenEditRound(round: Round) {
+    setConfirmDeleteId(null);
+    setEditingRound(round);
+    setIsModalOpen(true);
+  }
+
+  function handleCloseModal() {
+    setIsModalOpen(false);
+    setEditingRound(null);
+  }
+
   function handleSaveRound(payload: NewRoundPayload) {
     if (!match || !tableState) return;
     const now = Date.now();
-    const newRound: Round = {
-      id: `round-${now}`,
-      roundNumber: match.rounds.length + 1,
-      prevailingWind: tableState.prevailingWind,
-      dealerId: tableState.dealerId,
-      streak: tableState.streak,
-      type: payload.type,
-      winnerId: payload.winnerId,
-      loserId: payload.loserId,
-      faan: payload.faan,
-      deltas: payload.deltas,
-      note: payload.note,
-      createdAt: now,
-    };
 
+    if (editingRound) {
+      const updated = match.rounds.map((r) =>
+        r.id === editingRound.id
+          ? {
+              ...r,
+              type: payload.type,
+              winnerId: payload.winnerId,
+              loserId: payload.loserId,
+              faan: payload.faan,
+              deltas: payload.deltas,
+              note: payload.note,
+            }
+          : r
+      );
+      saveMatch({
+        ...match,
+        rounds: recalculateRoundMetadata(sortedPlayers, updated),
+        updatedAt: now,
+      });
+    } else {
+      const newRound: Round = {
+        id: `round-${now}`,
+        roundNumber: match.rounds.length + 1,
+        prevailingWind: tableState.prevailingWind,
+        dealerId: tableState.dealerId,
+        streak: tableState.streak,
+        type: payload.type,
+        winnerId: payload.winnerId,
+        loserId: payload.loserId,
+        faan: payload.faan,
+        deltas: payload.deltas,
+        note: payload.note,
+        createdAt: now,
+      };
+      saveMatch({
+        ...match,
+        rounds: [...match.rounds, newRound],
+        updatedAt: now,
+      });
+    }
+
+    handleCloseModal();
+  }
+
+  function handleDeleteRound(roundId: string) {
+    if (!match) return;
+    const filtered = match.rounds.filter((r) => r.id !== roundId);
     saveMatch({
       ...match,
-      rounds: [...match.rounds, newRound],
-      updatedAt: now,
+      rounds: recalculateRoundMetadata(sortedPlayers, filtered),
+      updatedAt: Date.now(),
     });
-    setIsModalOpen(false);
+    setConfirmDeleteId(null);
   }
 
   function handleUndoLast() {
@@ -102,6 +171,7 @@ export default function MatchPage() {
       rounds: match.rounds.slice(0, -1),
       updatedAt: Date.now(),
     });
+    setConfirmDeleteId(null);
   }
 
   if (!isReady) {
@@ -156,11 +226,7 @@ export default function MatchPage() {
               onClick={() => setShowPayouts((prev) => !prev)}
               className="shrink-0 font-semibold text-amber-300 hover:text-amber-200"
             >
-              {showPayouts
-                ? isZh
-                  ? '收起'
-                  : 'Hide'
-                : t.payoutPreview}
+              {showPayouts ? (isZh ? '收起' : 'Hide') : t.payoutPreview}
             </button>
           </div>
 
@@ -325,13 +391,14 @@ export default function MatchPage() {
                   const loser = round.loserId
                     ? playerMap[round.loserId]
                     : undefined;
+                  const isConfirmingDelete = confirmDeleteId === round.id;
 
                   return (
                     <div
                       key={round.id}
                       className="rounded-2xl border border-emerald-800 bg-emerald-900/50 p-3.5"
                     >
-                      <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-start justify-between gap-2">
                         <div className="flex flex-wrap items-center gap-1.5">
                           <span className="text-xs font-semibold text-emerald-300/90 tabular-nums">
                             #{round.roundNumber}
@@ -341,6 +408,11 @@ export default function MatchPage() {
                               ? `${t.winds[round.prevailingWind]}風${dealer ? t.winds[dealer.seat] : ''}`
                               : `${t.winds[round.prevailingWind]}-${dealer ? t.winds[dealer.seat] : ''}`}
                           </span>
+                          {round.streak > 0 && (
+                            <span className="rounded bg-amber-400/10 px-1.5 py-0.5 text-[10px] font-medium text-amber-200/90 tabular-nums">
+                              {t.streak} {round.streak}
+                            </span>
+                          )}
                           <span className="rounded-md bg-emerald-800 px-1.5 py-0.5 text-[11px] font-semibold text-amber-300">
                             {t.roundTypes[round.type]}
                           </span>
@@ -349,6 +421,44 @@ export default function MatchPage() {
                               {round.faan}
                               {t.faanUnit}
                             </span>
+                          )}
+                        </div>
+
+                        <div className="flex shrink-0 items-center gap-1">
+                          {isConfirmingDelete ? (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteRound(round.id)}
+                                className="rounded-md bg-rose-500 px-2 py-0.5 text-[11px] font-semibold text-white hover:bg-rose-400 active:scale-95"
+                              >
+                                {isZh ? '確認刪除' : 'Confirm'}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteId(null)}
+                                className="rounded-md border border-emerald-700 px-1.5 py-0.5 text-[11px] text-emerald-200 hover:bg-emerald-800"
+                              >
+                                {t.cancel}
+                              </button>
+                            </>
+                          ) : (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => handleOpenEditRound(round)}
+                                className="rounded-md px-1.5 py-0.5 text-[11px] font-medium text-emerald-200 hover:bg-emerald-800 hover:text-white"
+                              >
+                                {t.edit}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteId(round.id)}
+                                className="rounded-md px-1.5 py-0.5 text-[11px] font-medium text-rose-300/80 hover:bg-rose-500/20 hover:text-rose-200"
+                              >
+                                {t.delete}
+                              </button>
+                            </>
                           )}
                         </div>
                       </div>
@@ -410,11 +520,17 @@ export default function MatchPage() {
       {/* Fixed Bottom Action */}
       {match && tableState && (
         <div className="fixed inset-x-0 bottom-0 border-t border-emerald-800/80 bg-emerald-950/95 px-4 py-3 backdrop-blur">
-          <div className="mx-auto max-w-md">
+          <div className="mx-auto grid max-w-md grid-cols-3 gap-2">
+            <Link
+              href="/summary"
+              className="flex items-center justify-center rounded-xl border border-emerald-700 bg-emerald-900 py-3.5 text-sm font-bold text-amber-300 transition hover:bg-emerald-800 active:scale-[0.98]"
+            >
+              {t.summary}
+            </Link>
             <button
               type="button"
-              onClick={() => setIsModalOpen(true)}
-              className="w-full rounded-xl bg-amber-400 py-3.5 text-base font-bold text-emerald-950 shadow-lg transition hover:bg-amber-300 active:scale-[0.98]"
+              onClick={handleOpenNewRound}
+              className="col-span-2 rounded-xl bg-amber-400 py-3.5 text-base font-bold text-emerald-950 shadow-lg transition hover:bg-amber-300 active:scale-[0.98]"
             >
               + {t.recordRound}
             </button>
@@ -424,9 +540,11 @@ export default function MatchPage() {
 
       {match && isModalOpen && (
         <RecordRoundModal
+          key={editingRound?.id ?? 'new'}
           players={sortedPlayers}
           config={match.config}
-          onClose={() => setIsModalOpen(false)}
+          initialRound={editingRound ?? undefined}
+          onClose={handleCloseModal}
           onSave={handleSaveRound}
         />
       )}

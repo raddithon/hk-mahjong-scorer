@@ -2,7 +2,7 @@ export type Wind = 'E' | 'S' | 'W' | 'N';
 export const WIND_ORDER: Wind[] = ['E', 'S', 'W', 'N'];
 
 export type MaxFaan = 8 | 10 | 13;
-export type MaxMoney = 32 | 64 | 128 | 256 | 512;
+export type MaxMoney = 32 | 64 | 128 | 256 | 512 | 1024 | 2048;
 export type Progression = 'half' | 'full';
 export type DiscardRule = 'full' | 'split';
 export type RoundType = 'discard' | 'self_draw' | 'bao_self_draw' | 'draw' | 'manual';

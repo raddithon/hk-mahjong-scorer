@@ -23,7 +23,7 @@ import {
 } from '@/lib/storage';
 
 const MAX_FAAN_OPTIONS: MaxFaan[] = [8, 10, 13];
-const MAX_MONEY_OPTIONS: MaxMoney[] = [32, 64, 128, 256, 512];
+const MAX_MONEY_OPTIONS: MaxMoney[] = [32, 64, 128, 256, 512, 1024, 2048];
 
 const INITIAL_PLAYERS: Player[] = [
   { id: 'p1', name: '', seat: 'E' },
@@ -259,7 +259,7 @@ export default function SetupPage() {
               {isZh ? '（出銃封頂）' : '(Discard cap)'}
             </span>
           </label>
-          <div className="grid grid-cols-5 gap-1.5">
+          <div className="grid grid-cols-4 gap-2">
             {MAX_MONEY_OPTIONS.map((option) => (
               <button
                 key={option}

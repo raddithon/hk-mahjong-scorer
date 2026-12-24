@@ -31,12 +31,17 @@ interface RecordRoundModalProps {
   onSave: (payload: NewRoundPayload) => void;
 }
 
-const FAAN_ROUND_TYPES: Exclude<RoundType, 'manual'>[] = [
+type FaanMode = Exclude<RoundType, 'manual'> | 'multi_win';
+
+const PRIMARY_FAAN_TYPES: Exclude<RoundType, 'manual' | 'draw'>[] = [
   'discard',
   'self_draw',
   'bao_self_draw',
-  'draw',
 ];
+
+function roundMoney(value: number): number {
+  return Math.round(value * 100) / 100;
+}
 
 function parseManualValue(raw: string): { value: number; valid: boolean } {
   const trimmed = raw.trim();
@@ -94,6 +99,103 @@ function detectFalseWinRound(
   };
 }
 
+function detectMultiWinRound(
+  round: Round | undefined,
+  players: Player[],
+  config: MatchConfig
+): {
+  loserId: string;
+  winnerIds: string[];
+  faanMap: Record<string, number>;
+  extraNote: string;
+} | null {
+  if (!round || round.type !== 'manual' || players.length < 3) return null;
+  const note = round.note ?? '';
+  const prefixMatch = note.match(
+    /^(一砲雙響|一砲三響|一砲多響|Double Win|Triple Win|Multi-Win)\s*·\s*/
+  );
+  if (!prefixMatch) return null;
+
+  const negatives = players.filter((p) => (round.deltas[p.id] ?? 0) < 0);
+  const positives = players.filter((p) => (round.deltas[p.id] ?? 0) > 0);
+  if (negatives.length !== 1 || positives.length < 2) return null;
+
+  const loser = negatives[0];
+  const rest = note.slice(prefixMatch[0].length);
+  const arrowIdx = rest.indexOf(' ← ');
+  if (arrowIdx === -1) return null;
+
+  const winnersPart = rest.slice(0, arrowIdx).trim();
+  const loserAndNote = rest.slice(arrowIdx + ' ← '.length).trim();
+
+  if (!loser.name || !loserAndNote.startsWith(loser.name)) return null;
+  let extraNote = loserAndNote.slice(loser.name.length).trim();
+  if (extraNote.length > 0 && !extraNote.startsWith('·')) return null;
+  if (extraNote.startsWith('·')) extraNote = extraNote.slice(1).trim();
+
+  const remaining = new Map(positives.map((p) => [p.id, p]));
+  let cursor = winnersPart;
+  const faanMap: Record<string, number> = {};
+  const winnerIds: string[] = [];
+
+  while (remaining.size > 0) {
+    const candidates = [...remaining.values()].sort(
+      (a, b) => b.name.length - a.name.length
+    );
+    let matched = false;
+
+    for (const candidate of candidates) {
+      if (!candidate.name || !cursor.startsWith(`${candidate.name} `)) {
+        continue;
+      }
+      const afterName = cursor.slice(candidate.name.length + 1);
+      const faanMatch = afterName.match(/^(\d+)\s*(?:番|F)(?:,\s*|$)/);
+      if (!faanMatch) continue;
+      if (remaining.size === 1 && faanMatch[0].includes(',')) return null;
+
+      const parsedFaan = Number(faanMatch[1]);
+      if (
+        !Number.isInteger(parsedFaan) ||
+        parsedFaan < config.minFaan ||
+        parsedFaan > config.maxFaan
+      ) {
+        return null;
+      }
+      const expectedPayout = roundMoney(getDiscardPayout(parsedFaan, config));
+      const actualDelta = roundMoney(round.deltas[candidate.id] ?? 0);
+      if (expectedPayout !== actualDelta) return null;
+
+      faanMap[candidate.id] = parsedFaan;
+      winnerIds.push(candidate.id);
+      remaining.delete(candidate.id);
+      cursor = afterName.slice(faanMatch[0].length);
+      matched = true;
+      break;
+    }
+
+    if (!matched) return null;
+  }
+
+  if (cursor.trim() !== '') return null;
+
+  const totalPayout = roundMoney(
+    winnerIds.reduce((sum, id) => sum + (round.deltas[id] ?? 0), 0)
+  );
+  if (
+    totalPayout <= 0 ||
+    roundMoney(round.deltas[loser.id] ?? 0) !== -totalPayout
+  ) {
+    return null;
+  }
+
+  return {
+    loserId: loser.id,
+    winnerIds,
+    faanMap,
+    extraNote,
+  };
+}
+
 export function RecordRoundModal({
   players,
   config,
@@ -109,16 +211,24 @@ export function RecordRoundModal({
     () => detectFalseWinRound(initialRound, players),
     [initialRound, players]
   );
+  const initialMultiWin = useMemo(
+    () => detectMultiWinRound(initialRound, players, config),
+    [initialRound, players, config]
+  );
 
   const [tab, setTab] = useState<'faan' | 'false_win' | 'manual'>(
     initialFalseWin
       ? 'false_win'
+      : initialMultiWin
+      ? 'faan'
       : initialRound?.type === 'manual'
       ? 'manual'
       : 'faan'
   );
-  const [faanType, setFaanType] = useState<Exclude<RoundType, 'manual'>>(
-    initialRound && initialRound.type !== 'manual'
+  const [faanType, setFaanType] = useState<FaanMode>(
+    initialMultiWin
+      ? 'multi_win'
+      : initialRound && initialRound.type !== 'manual'
       ? initialRound.type
       : 'discard'
   );
@@ -129,6 +239,20 @@ export function RecordRoundModal({
   const [faan, setFaan] = useState<number>(
     initialRound?.faan ?? config.minFaan
   );
+  const [multiLoserId, setMultiLoserId] = useState<string>(
+    initialMultiWin?.loserId ?? ''
+  );
+  const [multiWinnerIds, setMultiWinnerIds] = useState<string[]>(
+    initialMultiWin?.winnerIds ?? []
+  );
+  const [multiFaanMap, setMultiFaanMap] = useState<Record<string, number>>(() =>
+    Object.fromEntries(
+      players.map((p) => [
+        p.id,
+        initialMultiWin?.faanMap[p.id] ?? config.minFaan,
+      ])
+    )
+  );
   const [falseWinOffenderId, setFalseWinOffenderId] = useState<string>(
     initialFalseWin?.offenderId ?? players[0]?.id ?? ''
   );
@@ -136,7 +260,11 @@ export function RecordRoundModal({
     initialFalseWin?.amount ?? String(config.maxMoney)
   );
   const [note, setNote] = useState<string>(
-    initialFalseWin ? initialFalseWin.extraNote : initialRound?.note ?? ''
+    initialFalseWin
+      ? initialFalseWin.extraNote
+      : initialMultiWin
+      ? initialMultiWin.extraNote
+      : initialRound?.note ?? ''
   );
   const [manualInputs, setManualInputs] = useState<Record<string, string>>(() =>
     Object.fromEntries(
@@ -162,6 +290,7 @@ export function RecordRoundModal({
     faanType === 'discard' || faanType === 'bao_self_draw';
 
   const faanDeltas = useMemo(() => {
+    if (faanType === 'multi_win') return null;
     if (faanType === 'draw') {
       return calculateRoundDeltas({ players, type: 'draw', config });
     }
@@ -176,6 +305,35 @@ export function RecordRoundModal({
       faan,
     });
   }, [players, faanType, config, winnerId, loserId, faan, needsLoser]);
+
+  const multiWinAnalysis = useMemo(() => {
+    const winnerPlayers = players.filter(
+      (p) => p.id !== multiLoserId && multiWinnerIds.includes(p.id)
+    );
+    if (!multiLoserId || winnerPlayers.length < 2) {
+      return {
+        winnerPlayers,
+        deltas: null as Record<string, number> | null,
+        totalPayout: 0,
+      };
+    }
+
+    const deltas: Record<string, number> = {};
+    for (const p of players) {
+      deltas[p.id] = 0;
+    }
+
+    let totalPayout = 0;
+    for (const winner of winnerPlayers) {
+      const winnerFaan = multiFaanMap[winner.id] ?? config.minFaan;
+      const payout = roundMoney(getDiscardPayout(winnerFaan, config));
+      deltas[winner.id] = roundMoney((deltas[winner.id] ?? 0) + payout);
+      totalPayout = roundMoney(totalPayout + payout);
+    }
+    deltas[multiLoserId] = roundMoney(-totalPayout);
+
+    return { winnerPlayers, deltas, totalPayout };
+  }, [players, multiLoserId, multiWinnerIds, multiFaanMap, config]);
 
   const falseWinAnalysis = useMemo(() => {
     const parsed = parseManualValue(falseWinAmount);
@@ -196,9 +354,8 @@ export function RecordRoundModal({
       };
     }
 
-    const eachAmount = Math.round(parsed.value * 100) / 100;
-    const totalAmount =
-      Math.round(eachAmount * (players.length - 1) * 100) / 100;
+    const eachAmount = roundMoney(parsed.value);
+    const totalAmount = roundMoney(eachAmount * (players.length - 1));
     const deltas: Record<string, number> = {};
     for (const p of players) {
       deltas[p.id] = p.id === falseWinOffenderId ? -totalAmount : eachAmount;
@@ -230,7 +387,9 @@ export function RecordRoundModal({
 
   const canSave =
     tab === 'faan'
-      ? faanDeltas !== null
+      ? faanType === 'multi_win'
+        ? multiWinAnalysis.deltas !== null
+        : faanDeltas !== null
       : tab === 'false_win'
       ? falseWinAnalysis.deltas !== null
       : manualAnalysis.allValid &&
@@ -242,6 +401,18 @@ export function RecordRoundModal({
     if (loserId === id) {
       setLoserId('');
     }
+  }
+
+  function handleSelectMultiLoser(id: string) {
+    setMultiLoserId(id);
+    setMultiWinnerIds((prev) => prev.filter((wId) => wId !== id));
+  }
+
+  function handleToggleMultiWinner(id: string) {
+    if (id === multiLoserId) return;
+    setMultiWinnerIds((prev) =>
+      prev.includes(id) ? prev.filter((wId) => wId !== id) : [...prev, id]
+    );
   }
 
   function handleToggleSign(playerId: string) {
@@ -261,15 +432,50 @@ export function RecordRoundModal({
     if (!canSave) return;
     const trimmedNote = note.trim() || undefined;
 
-    if (tab === 'faan' && faanDeltas) {
-      onSave({
-        type: faanType,
-        winnerId: faanType === 'draw' ? undefined : winnerId,
-        loserId: needsLoser ? loserId : undefined,
-        faan: faanType === 'draw' ? undefined : faan,
-        deltas: faanDeltas,
-        note: trimmedNote,
-      });
+    if (tab === 'faan') {
+      if (faanType === 'multi_win') {
+        if (!multiWinAnalysis.deltas) return;
+        const title =
+          multiWinAnalysis.winnerPlayers.length >= 3
+            ? isZh
+              ? '一砲三響'
+              : 'Triple Win'
+            : isZh
+            ? '一砲雙響'
+            : 'Double Win';
+        const loserName =
+          players.find((p) => p.id === multiLoserId)?.name ?? '';
+        const unit = isZh ? '番' : 'F';
+        const winnersSummary = multiWinAnalysis.winnerPlayers
+          .map(
+            (p) => `${p.name} ${multiFaanMap[p.id] ?? config.minFaan}${unit}`
+          )
+          .join(', ');
+        const composedNote = [
+          `${title} · ${winnersSummary} ← ${loserName}`,
+          trimmedNote,
+        ]
+          .filter(Boolean)
+          .join(' · ');
+
+        onSave({
+          type: 'manual',
+          deltas: multiWinAnalysis.deltas,
+          note: composedNote,
+        });
+        return;
+      }
+
+      if (faanDeltas) {
+        onSave({
+          type: faanType,
+          winnerId: faanType === 'draw' ? undefined : winnerId,
+          loserId: needsLoser ? loserId : undefined,
+          faan: faanType === 'draw' ? undefined : faan,
+          deltas: faanDeltas,
+          note: trimmedNote,
+        });
+      }
       return;
     }
 
@@ -304,6 +510,26 @@ export function RecordRoundModal({
     falseWinAnalysis.deltas !== null && falseWinAnalysis.eachAmount === halfCap;
   const isFullCapActive =
     falseWinAnalysis.deltas !== null && falseWinAnalysis.eachAmount === fullCap;
+
+  const submitLabel = isEditing
+    ? isZh
+      ? '儲存修改'
+      : 'Save Changes'
+    : tab === 'false_win'
+    ? isZh
+      ? '確認詐糊'
+      : 'Confirm Penalty'
+    : tab === 'faan' && faanType === 'multi_win'
+    ? multiWinAnalysis.winnerPlayers.length >= 3
+      ? isZh
+        ? '確認一砲三響'
+        : 'Confirm Triple Win'
+      : multiWinAnalysis.winnerPlayers.length === 2
+      ? isZh
+        ? '確認一砲雙響'
+        : 'Confirm Double Win'
+      : t.confirm
+    : t.confirm;
 
   return (
     <div
@@ -371,9 +597,10 @@ export function RecordRoundModal({
         <div className="flex-1 space-y-5 overflow-y-auto px-5 py-4">
           {tab === 'faan' ? (
             <>
-              <div>
-                <div className="grid grid-cols-4 gap-1.5">
-                  {FAAN_ROUND_TYPES.map((typeOption) => (
+              {/* Outcome Type Selector */}
+              <div className="space-y-1.5">
+                <div className="grid grid-cols-3 gap-1.5">
+                  {PRIMARY_FAAN_TYPES.map((typeOption) => (
                     <button
                       key={typeOption}
                       type="button"
@@ -388,34 +615,71 @@ export function RecordRoundModal({
                     </button>
                   ))}
                 </div>
+                <div className="grid grid-cols-2 gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setFaanType('multi_win')}
+                    className={`rounded-xl py-2.5 text-xs font-semibold transition active:scale-95 ${
+                      faanType === 'multi_win'
+                        ? 'bg-amber-400 text-emerald-950 shadow-sm'
+                        : 'border border-emerald-700 bg-emerald-900/60 text-emerald-100 hover:bg-emerald-800'
+                    }`}
+                  >
+                    {isZh ? '一砲多響' : 'Multi-Win'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setFaanType('draw')}
+                    className={`rounded-xl py-2.5 text-xs font-semibold transition active:scale-95 ${
+                      faanType === 'draw'
+                        ? 'bg-amber-400 text-emerald-950 shadow-sm'
+                        : 'border border-emerald-700 bg-emerald-900/60 text-emerald-100 hover:bg-emerald-800'
+                    }`}
+                  >
+                    {t.roundTypes.draw}
+                  </button>
+                </div>
               </div>
 
-              {faanType !== 'draw' && (
+              {faanType === 'multi_win' ? (
                 <>
-                  {/* Winner */}
+                  <p className="text-xs text-emerald-200/80">
+                    {isZh
+                      ? '同一隻出銃同時胡兩家或三家，出銃者按各自番數賠付每家。'
+                      : 'Multiple winners on one discard; discarder pays each winner by their faan.'}
+                    {config.discardRule === 'split' && (
+                      <span className="mt-1 block text-amber-300/90">
+                        {isZh
+                          ? '註：半銃模式下此處仍由出銃者全付各家，如需分擔請用「自訂輸入」。'
+                          : 'Note: Charges discarder in full per winner even in Split mode; use Manual for split house rules.'}
+                      </span>
+                    )}
+                  </p>
+
+                  {/* Discarder */}
                   <div>
-                    <p className="mb-2 text-xs font-semibold text-emerald-200">
-                      {t.winner}
+                    <p className="mb-2 text-xs font-semibold text-rose-200">
+                      {t.loser}
                     </p>
                     <div className="grid grid-cols-2 gap-2">
                       {players.map((p) => {
-                        const active = winnerId === p.id;
+                        const active = multiLoserId === p.id;
                         return (
                           <button
                             key={p.id}
                             type="button"
-                            onClick={() => handleSelectWinner(p.id)}
+                            onClick={() => handleSelectMultiLoser(p.id)}
                             className={`flex items-center gap-2 rounded-xl border px-3 py-2.5 text-left transition active:scale-95 ${
                               active
-                                ? 'border-amber-300 bg-amber-400 text-emerald-950'
+                                ? 'border-rose-300 bg-rose-500 text-white'
                                 : 'border-emerald-700 bg-emerald-900/60 text-white hover:bg-emerald-800'
                             }`}
                           >
                             <span
                               className={`rounded px-1.5 py-0.5 text-[11px] font-bold ${
                                 active
-                                  ? 'bg-emerald-950/15 text-emerald-950'
-                                  : 'bg-emerald-800 text-amber-300'
+                                  ? 'bg-black/20 text-white'
+                                  : 'bg-emerald-800 text-rose-300'
                               }`}
                             >
                               {t.winds[p.seat]}
@@ -429,39 +693,44 @@ export function RecordRoundModal({
                     </div>
                   </div>
 
-                  {/* Loser / Responsible */}
-                  {needsLoser && (
-                    <div>
-                      <p className="mb-2 text-xs font-semibold text-emerald-200">
-                        {faanType === 'bao_self_draw'
-                          ? t.responsible
-                          : t.loser}
+                  {/* Winners (Multi-select) */}
+                  <div>
+                    <div className="mb-2 flex items-baseline justify-between">
+                      <p className="text-xs font-semibold text-emerald-200">
+                        {isZh ? '胡牌玩家（選 2–3 位）' : 'Winners (select 2–3)'}
                       </p>
-                      <div className="grid grid-cols-2 gap-2">
-                        {players.map((p) => {
-                          const disabled = p.id === winnerId;
-                          const active = loserId === p.id;
-                          return (
-                            <button
-                              key={p.id}
-                              type="button"
-                              disabled={disabled}
-                              onClick={() => setLoserId(p.id)}
-                              className={`flex items-center gap-2 rounded-xl border px-3 py-2.5 text-left transition active:scale-95 ${
-                                disabled
-                                  ? 'cursor-not-allowed border-emerald-900 bg-emerald-950/40 text-emerald-700'
-                                  : active
-                                  ? 'border-rose-300 bg-rose-500 text-white'
-                                  : 'border-emerald-700 bg-emerald-900/60 text-white hover:bg-emerald-800'
-                              }`}
-                            >
+                      <span className="text-[11px] font-semibold text-amber-300 tabular-nums">
+                        {multiWinAnalysis.winnerPlayers.length} /{' '}
+                        {Math.max(players.length - 1, 2)}
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      {players.map((p) => {
+                        const disabled = p.id === multiLoserId;
+                        const active =
+                          !disabled && multiWinnerIds.includes(p.id);
+                        return (
+                          <button
+                            key={p.id}
+                            type="button"
+                            disabled={disabled}
+                            onClick={() => handleToggleMultiWinner(p.id)}
+                            className={`flex items-center justify-between gap-2 rounded-xl border px-3 py-2.5 text-left transition active:scale-95 ${
+                              disabled
+                                ? 'cursor-not-allowed border-emerald-900 bg-emerald-950/40 text-emerald-700'
+                                : active
+                                ? 'border-amber-300 bg-amber-400 text-emerald-950'
+                                : 'border-emerald-700 bg-emerald-900/60 text-white hover:bg-emerald-800'
+                            }`}
+                          >
+                            <span className="flex min-w-0 items-center gap-2">
                               <span
                                 className={`rounded px-1.5 py-0.5 text-[11px] font-bold ${
                                   disabled
                                     ? 'bg-emerald-900/40 text-emerald-700'
                                     : active
-                                    ? 'bg-black/20 text-white'
-                                    : 'bg-emerald-800 text-rose-300'
+                                    ? 'bg-emerald-950/15 text-emerald-950'
+                                    : 'bg-emerald-800 text-amber-300'
                                 }`}
                               >
                                 {t.winds[p.seat]}
@@ -469,83 +738,297 @@ export function RecordRoundModal({
                               <span className="truncate text-sm font-semibold">
                                 {p.name}
                               </span>
-                            </button>
-                          );
-                        })}
-                      </div>
+                            </span>
+                            {active && (
+                              <span className="shrink-0 text-xs font-bold">
+                                ✓
+                              </span>
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Per-Winner Faan Pickers */}
+                  {multiWinAnalysis.winnerPlayers.length > 0 && (
+                    <div className="space-y-3">
+                      {multiWinAnalysis.winnerPlayers.map((winner) => {
+                        const winnerFaan =
+                          multiFaanMap[winner.id] ?? config.minFaan;
+                        const payout = roundMoney(
+                          getDiscardPayout(winnerFaan, config)
+                        );
+                        return (
+                          <div
+                            key={winner.id}
+                            className="rounded-2xl border border-emerald-800 bg-emerald-900/50 p-3"
+                          >
+                            <div className="mb-2 flex items-center justify-between gap-2">
+                              <div className="flex min-w-0 items-center gap-2">
+                                <span className="rounded bg-emerald-800 px-1.5 py-0.5 text-[11px] font-bold text-amber-300">
+                                  {t.winds[winner.seat]}
+                                </span>
+                                <span className="truncate text-sm font-semibold text-white">
+                                  {winner.name}
+                                </span>
+                              </div>
+                              <span className="shrink-0 text-xs font-bold text-emerald-300 tabular-nums">
+                                {formatMoney(payout, true)}
+                              </span>
+                            </div>
+                            <div className="grid grid-cols-4 gap-1.5">
+                              {faanOptions.map((option) => (
+                                <button
+                                  key={option}
+                                  type="button"
+                                  onClick={() =>
+                                    setMultiFaanMap((prev) => ({
+                                      ...prev,
+                                      [winner.id]: option,
+                                    }))
+                                  }
+                                  className={`rounded-lg py-2 text-xs font-bold tabular-nums transition active:scale-95 ${
+                                    winnerFaan === option
+                                      ? 'bg-amber-400 text-emerald-950 shadow-sm'
+                                      : 'border border-emerald-700 bg-emerald-950/70 text-emerald-100 hover:bg-emerald-800'
+                                  }`}
+                                >
+                                  {option}
+                                  {t.faanUnit}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                        );
+                      })}
                     </div>
                   )}
 
-                  {/* Faan Picker */}
-                  <div>
+                  {/* Live Multi-Win Preview */}
+                  <div className="rounded-2xl border border-emerald-800 bg-emerald-900/50 p-3.5">
                     <div className="mb-2 flex items-baseline justify-between">
                       <p className="text-xs font-semibold text-emerald-200">
-                        {t.faan}
+                        {isZh ? '本局結果預覽' : 'Round Preview'}
                       </p>
-                      <span className="text-[11px] text-amber-300/90 tabular-nums">
-                        {t.roundTypes.discard}:{' '}
-                        {formatMoney(currentDiscardPayout)}
-                      </span>
+                      {multiWinAnalysis.deltas && (
+                        <span className="text-[11px] font-semibold text-rose-300 tabular-nums">
+                          {isZh ? '出銃共付' : 'Total paid'}{' '}
+                          {formatMoney(multiWinAnalysis.totalPayout)}
+                        </span>
+                      )}
                     </div>
-                    <div className="grid grid-cols-4 gap-1.5">
-                      {faanOptions.map((option) => (
-                        <button
-                          key={option}
-                          type="button"
-                          onClick={() => setFaan(option)}
-                          className={`rounded-xl py-2.5 text-sm font-bold tabular-nums transition active:scale-95 ${
-                            faan === option
-                              ? 'bg-amber-400 text-emerald-950 shadow-sm'
-                              : 'border border-emerald-700 bg-emerald-900/60 text-emerald-100 hover:bg-emerald-800'
-                          }`}
-                        >
-                          {option}
-                          {t.faanUnit}
-                        </button>
-                      ))}
-                    </div>
+                    {multiWinAnalysis.deltas ? (
+                      <>
+                        <div className="grid grid-cols-2 gap-2">
+                          {players.map((p) => {
+                            const delta = multiWinAnalysis.deltas?.[p.id] ?? 0;
+                            const color =
+                              delta > 0
+                                ? 'text-emerald-300'
+                                : delta < 0
+                                ? 'text-rose-400'
+                                : 'text-zinc-300';
+                            return (
+                              <div
+                                key={p.id}
+                                className="flex items-center justify-between rounded-lg bg-emerald-950/70 px-3 py-2 text-xs"
+                              >
+                                <span className="truncate text-emerald-100">
+                                  {p.name}
+                                </span>
+                                <span
+                                  className={`font-bold tabular-nums ${color}`}
+                                >
+                                  {delta === 0
+                                    ? '$0'
+                                    : formatMoney(delta, true)}
+                                </span>
+                              </div>
+                            );
+                          })}
+                        </div>
+                        <p className="mt-2 text-[11px] text-emerald-300/70">
+                          {isZh
+                            ? '以自訂記錄儲存，莊位不會自動轉移。'
+                            : 'Saved as a manual entry; dealer wind will not auto-rotate.'}
+                        </p>
+                      </>
+                    ) : (
+                      <p className="text-xs text-emerald-300/70">
+                        {!multiLoserId
+                          ? isZh
+                            ? '請先選擇出銃玩家'
+                            : 'Select the discarder first'
+                          : isZh
+                          ? '請選擇至少 2 位胡牌玩家（雙響／三響）'
+                          : 'Select at least 2 winners (double/triple win)'}
+                      </p>
+                    )}
+                  </div>
+                </>
+              ) : (
+                <>
+                  {faanType !== 'draw' && (
+                    <>
+                      {/* Winner */}
+                      <div>
+                        <p className="mb-2 text-xs font-semibold text-emerald-200">
+                          {t.winner}
+                        </p>
+                        <div className="grid grid-cols-2 gap-2">
+                          {players.map((p) => {
+                            const active = winnerId === p.id;
+                            return (
+                              <button
+                                key={p.id}
+                                type="button"
+                                onClick={() => handleSelectWinner(p.id)}
+                                className={`flex items-center gap-2 rounded-xl border px-3 py-2.5 text-left transition active:scale-95 ${
+                                  active
+                                    ? 'border-amber-300 bg-amber-400 text-emerald-950'
+                                    : 'border-emerald-700 bg-emerald-900/60 text-white hover:bg-emerald-800'
+                                }`}
+                              >
+                                <span
+                                  className={`rounded px-1.5 py-0.5 text-[11px] font-bold ${
+                                    active
+                                      ? 'bg-emerald-950/15 text-emerald-950'
+                                      : 'bg-emerald-800 text-amber-300'
+                                  }`}
+                                >
+                                  {t.winds[p.seat]}
+                                </span>
+                                <span className="truncate text-sm font-semibold">
+                                  {p.name}
+                                </span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+
+                      {/* Loser / Responsible */}
+                      {needsLoser && (
+                        <div>
+                          <p className="mb-2 text-xs font-semibold text-emerald-200">
+                            {faanType === 'bao_self_draw'
+                              ? t.responsible
+                              : t.loser}
+                          </p>
+                          <div className="grid grid-cols-2 gap-2">
+                            {players.map((p) => {
+                              const disabled = p.id === winnerId;
+                              const active = loserId === p.id;
+                              return (
+                                <button
+                                  key={p.id}
+                                  type="button"
+                                  disabled={disabled}
+                                  onClick={() => setLoserId(p.id)}
+                                  className={`flex items-center gap-2 rounded-xl border px-3 py-2.5 text-left transition active:scale-95 ${
+                                    disabled
+                                      ? 'cursor-not-allowed border-emerald-900 bg-emerald-950/40 text-emerald-700'
+                                      : active
+                                      ? 'border-rose-300 bg-rose-500 text-white'
+                                      : 'border-emerald-700 bg-emerald-900/60 text-white hover:bg-emerald-800'
+                                  }`}
+                                >
+                                  <span
+                                    className={`rounded px-1.5 py-0.5 text-[11px] font-bold ${
+                                      disabled
+                                        ? 'bg-emerald-900/40 text-emerald-700'
+                                        : active
+                                        ? 'bg-black/20 text-white'
+                                        : 'bg-emerald-800 text-rose-300'
+                                    }`}
+                                  >
+                                    {t.winds[p.seat]}
+                                  </span>
+                                  <span className="truncate text-sm font-semibold">
+                                    {p.name}
+                                  </span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
+
+                      {/* Faan Picker */}
+                      <div>
+                        <div className="mb-2 flex items-baseline justify-between">
+                          <p className="text-xs font-semibold text-emerald-200">
+                            {t.faan}
+                          </p>
+                          <span className="text-[11px] text-amber-300/90 tabular-nums">
+                            {t.roundTypes.discard}:{' '}
+                            {formatMoney(currentDiscardPayout)}
+                          </span>
+                        </div>
+                        <div className="grid grid-cols-4 gap-1.5">
+                          {faanOptions.map((option) => (
+                            <button
+                              key={option}
+                              type="button"
+                              onClick={() => setFaan(option)}
+                              className={`rounded-xl py-2.5 text-sm font-bold tabular-nums transition active:scale-95 ${
+                                faan === option
+                                  ? 'bg-amber-400 text-emerald-950 shadow-sm'
+                                  : 'border border-emerald-700 bg-emerald-900/60 text-emerald-100 hover:bg-emerald-800'
+                              }`}
+                            >
+                              {option}
+                              {t.faanUnit}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    </>
+                  )}
+
+                  {/* Live Preview */}
+                  <div className="rounded-2xl border border-emerald-800 bg-emerald-900/50 p-3.5">
+                    <p className="mb-2 text-xs font-semibold text-emerald-200">
+                      {isZh ? '本局結果預覽' : 'Round Preview'}
+                    </p>
+                    {faanDeltas ? (
+                      <div className="grid grid-cols-2 gap-2">
+                        {players.map((p) => {
+                          const delta = faanDeltas[p.id] ?? 0;
+                          const color =
+                            delta > 0
+                              ? 'text-emerald-300'
+                              : delta < 0
+                              ? 'text-rose-400'
+                              : 'text-zinc-300';
+                          return (
+                            <div
+                              key={p.id}
+                              className="flex items-center justify-between rounded-lg bg-emerald-950/70 px-3 py-2 text-xs"
+                            >
+                              <span className="truncate text-emerald-100">
+                                {p.name}
+                              </span>
+                              <span
+                                className={`font-bold tabular-nums ${color}`}
+                              >
+                                {delta === 0 ? '$0' : formatMoney(delta, true)}
+                              </span>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    ) : (
+                      <p className="text-xs text-emerald-300/70">
+                        {isZh
+                          ? `請選擇${faanType === 'bao_self_draw' ? t.responsible : t.loser}`
+                          : `Select the ${faanType === 'bao_self_draw' ? 'pay-all player' : 'discarder'} to preview payouts`}
+                      </p>
+                    )}
                   </div>
                 </>
               )}
-
-              {/* Live Preview */}
-              <div className="rounded-2xl border border-emerald-800 bg-emerald-900/50 p-3.5">
-                <p className="mb-2 text-xs font-semibold text-emerald-200">
-                  {isZh ? '本局結果預覽' : 'Round Preview'}
-                </p>
-                {faanDeltas ? (
-                  <div className="grid grid-cols-2 gap-2">
-                    {players.map((p) => {
-                      const delta = faanDeltas[p.id] ?? 0;
-                      const color =
-                        delta > 0
-                          ? 'text-emerald-300'
-                          : delta < 0
-                          ? 'text-rose-400'
-                          : 'text-zinc-300';
-                      return (
-                        <div
-                          key={p.id}
-                          className="flex items-center justify-between rounded-lg bg-emerald-950/70 px-3 py-2 text-xs"
-                        >
-                          <span className="truncate text-emerald-100">
-                            {p.name}
-                          </span>
-                          <span className={`font-bold tabular-nums ${color}`}>
-                            {delta === 0 ? '$0' : formatMoney(delta, true)}
-                          </span>
-                        </div>
-                      );
-                    })}
-                  </div>
-                ) : (
-                  <p className="text-xs text-emerald-300/70">
-                    {isZh
-                      ? `請選擇${faanType === 'bao_self_draw' ? t.responsible : t.loser}`
-                      : `Select the ${faanType === 'bao_self_draw' ? 'pay-all player' : 'discarder'} to preview payouts`}
-                  </p>
-                )}
-              </div>
             </>
           ) : tab === 'false_win' ? (
             <>
@@ -793,6 +1276,10 @@ export function RecordRoundModal({
                   ? isZh
                     ? '例：睇錯牌 / 錯叫'
                     : 'e.g. Misread hand / Invalid win'
+                  : tab === 'faan' && faanType === 'multi_win'
+                  ? isZh
+                    ? '例：雙響對對糊 / 搶槓'
+                    : 'e.g. Double win / Robbing kong'
                   : isZh
                   ? '例：清一色 / 槓上開花 / 槓錢'
                   : 'e.g. Full flush / Kong'
@@ -816,15 +1303,7 @@ export function RecordRoundModal({
                 : 'cursor-not-allowed bg-emerald-900 text-emerald-500'
             }`}
           >
-            {isEditing
-              ? isZh
-                ? '儲存修改'
-                : 'Save Changes'
-              : tab === 'false_win'
-              ? isZh
-                ? '確認詐糊'
-                : 'Confirm Penalty'
-              : t.confirm}
+            {submitLabel}
           </button>
         </div>
       </div>

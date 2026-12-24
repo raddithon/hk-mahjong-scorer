@@ -53,6 +53,47 @@ function parseManualValue(raw: string): { value: number; valid: boolean } {
   return { value: num === 0 ? 0 : num, valid: true };
 }
 
+function detectFalseWinRound(
+  round: Round | undefined,
+  players: Player[]
+): { offenderId: string; amount: string; extraNote: string } | null {
+  if (!round || round.type !== 'manual' || players.length < 2) return null;
+  const note = round.note ?? '';
+  if (!note.startsWith('詐糊') && !note.startsWith('False Win')) {
+    return null;
+  }
+
+  const negatives = players.filter((p) => (round.deltas[p.id] ?? 0) < 0);
+  const positives = players.filter((p) => (round.deltas[p.id] ?? 0) > 0);
+  if (negatives.length !== 1 || positives.length !== players.length - 1) {
+    return null;
+  }
+
+  const firstPos = round.deltas[positives[0].id] ?? 0;
+  const allEqual = positives.every(
+    (p) => (round.deltas[p.id] ?? 0) === firstPos
+  );
+  if (!allEqual) return null;
+
+  let extraNote = note.replace(/^(詐糊|False Win)/, '').trim();
+  if (extraNote.startsWith('·')) extraNote = extraNote.slice(1).trim();
+
+  const offenderName = negatives[0].name;
+  if (offenderName) {
+    if (extraNote === offenderName) {
+      extraNote = '';
+    } else if (extraNote.startsWith(`${offenderName} · `)) {
+      extraNote = extraNote.slice(`${offenderName} · `.length).trim();
+    }
+  }
+
+  return {
+    offenderId: negatives[0].id,
+    amount: String(firstPos),
+    extraNote,
+  };
+}
+
 export function RecordRoundModal({
   players,
   config,
@@ -64,8 +105,17 @@ export function RecordRoundModal({
   const isZh = lang === 'zh-HK';
   const isEditing = Boolean(initialRound);
 
-  const [tab, setTab] = useState<'faan' | 'manual'>(
-    initialRound?.type === 'manual' ? 'manual' : 'faan'
+  const initialFalseWin = useMemo(
+    () => detectFalseWinRound(initialRound, players),
+    [initialRound, players]
+  );
+
+  const [tab, setTab] = useState<'faan' | 'false_win' | 'manual'>(
+    initialFalseWin
+      ? 'false_win'
+      : initialRound?.type === 'manual'
+      ? 'manual'
+      : 'faan'
   );
   const [faanType, setFaanType] = useState<Exclude<RoundType, 'manual'>>(
     initialRound && initialRound.type !== 'manual'
@@ -79,7 +129,15 @@ export function RecordRoundModal({
   const [faan, setFaan] = useState<number>(
     initialRound?.faan ?? config.minFaan
   );
-  const [note, setNote] = useState<string>(initialRound?.note ?? '');
+  const [falseWinOffenderId, setFalseWinOffenderId] = useState<string>(
+    initialFalseWin?.offenderId ?? players[0]?.id ?? ''
+  );
+  const [falseWinAmount, setFalseWinAmount] = useState<string>(
+    initialFalseWin?.amount ?? String(config.maxMoney)
+  );
+  const [note, setNote] = useState<string>(
+    initialFalseWin ? initialFalseWin.extraNote : initialRound?.note ?? ''
+  );
   const [manualInputs, setManualInputs] = useState<Record<string, string>>(() =>
     Object.fromEntries(
       players.map((p) => {
@@ -119,6 +177,36 @@ export function RecordRoundModal({
     });
   }, [players, faanType, config, winnerId, loserId, faan, needsLoser]);
 
+  const falseWinAnalysis = useMemo(() => {
+    const parsed = parseManualValue(falseWinAmount);
+    const trimmed = falseWinAmount.trim();
+    const isPositive =
+      parsed.valid &&
+      trimmed !== '' &&
+      trimmed !== '-' &&
+      trimmed !== '+' &&
+      parsed.value > 0;
+
+    if (!isPositive || !falseWinOffenderId || players.length < 2) {
+      return {
+        valid: parsed.valid,
+        deltas: null as Record<string, number> | null,
+        eachAmount: 0,
+        totalAmount: 0,
+      };
+    }
+
+    const eachAmount = Math.round(parsed.value * 100) / 100;
+    const totalAmount =
+      Math.round(eachAmount * (players.length - 1) * 100) / 100;
+    const deltas: Record<string, number> = {};
+    for (const p of players) {
+      deltas[p.id] = p.id === falseWinOffenderId ? -totalAmount : eachAmount;
+    }
+
+    return { valid: true, deltas, eachAmount, totalAmount };
+  }, [falseWinAmount, falseWinOffenderId, players]);
+
   const manualAnalysis = useMemo(() => {
     const deltas: Record<string, number> = {};
     let allValid = true;
@@ -143,6 +231,8 @@ export function RecordRoundModal({
   const canSave =
     tab === 'faan'
       ? faanDeltas !== null
+      : tab === 'false_win'
+      ? falseWinAnalysis.deltas !== null
       : manualAnalysis.allValid &&
         manualAnalysis.balanced &&
         manualAnalysis.hasNonZero;
@@ -183,6 +273,23 @@ export function RecordRoundModal({
       return;
     }
 
+    if (tab === 'false_win' && falseWinAnalysis.deltas) {
+      const baseLabel = isZh ? '詐糊' : 'False Win';
+      const offenderName = players.find(
+        (p) => p.id === falseWinOffenderId
+      )?.name;
+      const composedNote = [baseLabel, offenderName, trimmedNote]
+        .filter(Boolean)
+        .join(' · ');
+
+      onSave({
+        type: 'manual',
+        deltas: falseWinAnalysis.deltas,
+        note: composedNote,
+      });
+      return;
+    }
+
     onSave({
       type: 'manual',
       deltas: manualAnalysis.deltas,
@@ -191,6 +298,12 @@ export function RecordRoundModal({
   }
 
   const currentDiscardPayout = getDiscardPayout(faan, config);
+  const fullCap = config.maxMoney;
+  const halfCap = config.maxMoney / 2;
+  const isHalfCapActive =
+    falseWinAnalysis.deltas !== null && falseWinAnalysis.eachAmount === halfCap;
+  const isFullCapActive =
+    falseWinAnalysis.deltas !== null && falseWinAnalysis.eachAmount === fullCap;
 
   return (
     <div
@@ -218,11 +331,11 @@ export function RecordRoundModal({
         </div>
 
         {/* Mode Tabs */}
-        <div className="grid grid-cols-2 gap-1.5 border-b border-emerald-800/80 bg-emerald-900/40 p-2">
+        <div className="grid grid-cols-3 gap-1.5 border-b border-emerald-800/80 bg-emerald-900/40 p-2">
           <button
             type="button"
             onClick={() => setTab('faan')}
-            className={`rounded-xl py-2 text-sm font-semibold transition ${
+            className={`rounded-xl py-2 text-xs font-semibold transition sm:text-sm ${
               tab === 'faan'
                 ? 'bg-amber-400 text-emerald-950 shadow-sm'
                 : 'text-emerald-200 hover:bg-emerald-800/70'
@@ -232,8 +345,19 @@ export function RecordRoundModal({
           </button>
           <button
             type="button"
+            onClick={() => setTab('false_win')}
+            className={`rounded-xl py-2 text-xs font-semibold transition sm:text-sm ${
+              tab === 'false_win'
+                ? 'bg-rose-500 text-white shadow-sm'
+                : 'text-rose-200 hover:bg-rose-500/20'
+            }`}
+          >
+            {isZh ? '詐糊' : 'False Win'}
+          </button>
+          <button
+            type="button"
             onClick={() => setTab('manual')}
-            className={`rounded-xl py-2 text-sm font-semibold transition ${
+            className={`rounded-xl py-2 text-xs font-semibold transition sm:text-sm ${
               tab === 'manual'
                 ? 'bg-amber-400 text-emerald-950 shadow-sm'
                 : 'text-emerald-200 hover:bg-emerald-800/70'
@@ -423,12 +547,168 @@ export function RecordRoundModal({
                 )}
               </div>
             </>
+          ) : tab === 'false_win' ? (
+            <>
+              <p className="text-xs text-emerald-200/80">
+                {isZh
+                  ? '詐糊者需包賠其餘三家，莊位保持不變。'
+                  : 'Offender pays all 3 opponents equally; dealer stays the same.'}
+              </p>
+
+              {/* Offender Picker */}
+              <div>
+                <p className="mb-2 text-xs font-semibold text-rose-200">
+                  {isZh ? '詐糊玩家' : 'False Win Player'}
+                </p>
+                <div className="grid grid-cols-2 gap-2">
+                  {players.map((p) => {
+                    const active = falseWinOffenderId === p.id;
+                    return (
+                      <button
+                        key={p.id}
+                        type="button"
+                        onClick={() => setFalseWinOffenderId(p.id)}
+                        className={`flex items-center gap-2 rounded-xl border px-3 py-2.5 text-left transition active:scale-95 ${
+                          active
+                            ? 'border-rose-300 bg-rose-500 text-white'
+                            : 'border-emerald-700 bg-emerald-900/60 text-white hover:bg-emerald-800'
+                        }`}
+                      >
+                        <span
+                          className={`rounded px-1.5 py-0.5 text-[11px] font-bold ${
+                            active
+                              ? 'bg-black/20 text-white'
+                              : 'bg-emerald-800 text-rose-300'
+                          }`}
+                        >
+                          {t.winds[p.seat]}
+                        </span>
+                        <span className="truncate text-sm font-semibold">
+                          {p.name}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Penalty Per Opponent */}
+              <div>
+                <p className="mb-2 text-xs font-semibold text-emerald-200">
+                  {isZh ? '賠償金額（每家）' : 'Penalty (per opponent)'}
+                </p>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setFalseWinAmount(String(halfCap))}
+                    className={`rounded-xl border px-3 py-2.5 text-center transition active:scale-95 ${
+                      isHalfCapActive
+                        ? 'border-amber-300 bg-amber-400 text-emerald-950 shadow-sm'
+                        : 'border-emerald-700 bg-emerald-900/60 text-emerald-100 hover:bg-emerald-800'
+                    }`}
+                  >
+                    <div className="text-xs font-bold">
+                      {isZh ? '自摸滿糊' : 'Max Self-Draw'}
+                    </div>
+                    <div className="mt-0.5 text-xs tabular-nums opacity-85">
+                      {formatMoney(halfCap)} / {isZh ? '家' : 'each'}
+                    </div>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setFalseWinAmount(String(fullCap))}
+                    className={`rounded-xl border px-3 py-2.5 text-center transition active:scale-95 ${
+                      isFullCapActive
+                        ? 'border-amber-300 bg-amber-400 text-emerald-950 shadow-sm'
+                        : 'border-emerald-700 bg-emerald-900/60 text-emerald-100 hover:bg-emerald-800'
+                    }`}
+                  >
+                    <div className="text-xs font-bold">
+                      {isZh ? '爆棚滿糊' : 'Full Cap'}
+                    </div>
+                    <div className="mt-0.5 text-xs tabular-nums opacity-85">
+                      {formatMoney(fullCap)} / {isZh ? '家' : 'each'}
+                    </div>
+                  </button>
+                </div>
+
+                <div className="mt-2.5 flex items-center justify-between gap-3 rounded-xl border border-emerald-800 bg-emerald-900/50 px-3.5 py-2.5">
+                  <label className="text-xs font-semibold text-emerald-200">
+                    {isZh ? '自訂每家賠償' : 'Custom per player'}
+                  </label>
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-sm font-semibold text-amber-300">
+                      $
+                    </span>
+                    <input
+                      type="text"
+                      inputMode="decimal"
+                      value={falseWinAmount}
+                      onChange={(e) => setFalseWinAmount(e.target.value)}
+                      placeholder={String(fullCap)}
+                      className="w-24 rounded-lg border border-emerald-700 bg-emerald-950 px-3 py-1.5 text-right text-base font-semibold text-white tabular-nums placeholder:text-emerald-300/30 focus:border-amber-300 focus:outline-none"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              {/* Live Preview */}
+              <div className="rounded-2xl border border-rose-500/40 bg-emerald-900/50 p-3.5">
+                <div className="mb-2 flex items-baseline justify-between">
+                  <p className="text-xs font-semibold text-emerald-200">
+                    {isZh ? '罰則結果預覽' : 'Penalty Preview'}
+                  </p>
+                  {falseWinAnalysis.deltas && (
+                    <span className="text-[11px] font-semibold text-rose-300 tabular-nums">
+                      {isZh ? '共賠' : 'Total'}{' '}
+                      {formatMoney(falseWinAnalysis.totalAmount)}
+                    </span>
+                  )}
+                </div>
+                {falseWinAnalysis.deltas ? (
+                  <div className="grid grid-cols-2 gap-2">
+                    {players.map((p) => {
+                      const delta = falseWinAnalysis.deltas?.[p.id] ?? 0;
+                      const color =
+                        delta > 0
+                          ? 'text-emerald-300'
+                          : delta < 0
+                          ? 'text-rose-400'
+                          : 'text-zinc-300';
+                      return (
+                        <div
+                          key={p.id}
+                          className="flex items-center justify-between rounded-lg bg-emerald-950/70 px-3 py-2 text-xs"
+                        >
+                          <span className="truncate text-emerald-100">
+                            {p.name}
+                          </span>
+                          <span className={`font-bold tabular-nums ${color}`}>
+                            {formatMoney(delta, true)}
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <p className="text-xs text-rose-200">
+                    {!falseWinAnalysis.valid
+                      ? isZh
+                        ? '請輸入有效數字（最多兩位小數）'
+                        : 'Enter a valid number (max 2 decimals)'
+                      : isZh
+                      ? '請輸入大於 0 的金額'
+                      : 'Enter an amount greater than 0'}
+                  </p>
+                )}
+              </div>
+            </>
           ) : (
             <>
               <p className="text-xs text-emerald-200/80">
                 {isZh
-                  ? '直接輸入每位玩家的輸贏金額（如槓錢、詐糊），點擊 ± 切換正負號。'
-                  : 'Enter each player’s win/loss directly (e.g. kong payout or penalty). Tap ± to flip sign.'}
+                  ? '直接輸入每位玩家的輸贏金額（如槓錢、一對一罰款），點擊 ± 切換正負號。'
+                  : 'Enter each player’s win/loss directly (e.g. kong payout or 1-to-1 penalty). Tap ± to flip sign.'}
               </p>
 
               <div className="space-y-2.5">
@@ -509,9 +789,13 @@ export function RecordRoundModal({
               onChange={(e) => setNote(e.target.value)}
               maxLength={40}
               placeholder={
-                isZh
-                  ? '例：清一色 / 槓上開花 / 詐糊'
-                  : 'e.g. Full flush / Kong / Penalty'
+                tab === 'false_win'
+                  ? isZh
+                    ? '例：睇錯牌 / 錯叫'
+                    : 'e.g. Misread hand / Invalid win'
+                  : isZh
+                  ? '例：清一色 / 槓上開花 / 槓錢'
+                  : 'e.g. Full flush / Kong'
               }
               className="w-full rounded-xl border border-emerald-700 bg-emerald-900/60 px-3 py-2 text-base text-white placeholder:text-emerald-300/35 focus:border-amber-300 focus:outline-none"
             />
@@ -526,11 +810,21 @@ export function RecordRoundModal({
             onClick={handleSubmit}
             className={`w-full rounded-xl py-3 text-base font-bold transition ${
               canSave
-                ? 'bg-amber-400 text-emerald-950 shadow-lg hover:bg-amber-300 active:scale-[0.98]'
+                ? tab === 'false_win'
+                  ? 'bg-rose-500 text-white shadow-lg hover:bg-rose-400 active:scale-[0.98]'
+                  : 'bg-amber-400 text-emerald-950 shadow-lg hover:bg-amber-300 active:scale-[0.98]'
                 : 'cursor-not-allowed bg-emerald-900 text-emerald-500'
             }`}
           >
-            {isEditing ? (isZh ? '儲存修改' : 'Save Changes') : t.confirm}
+            {isEditing
+              ? isZh
+                ? '儲存修改'
+                : 'Save Changes'
+              : tab === 'false_win'
+              ? isZh
+                ? '確認詐糊'
+                : 'Confirm Penalty'
+              : t.confirm}
           </button>
         </div>
       </div>

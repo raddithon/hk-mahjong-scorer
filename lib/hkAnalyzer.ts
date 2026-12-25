@@ -726,9 +726,41 @@ export function analyzeHkHand(params: {
     };
   }
 
-  if (flags.heavenOrEarth !== 'none') {
-    const labelZh = flags.heavenOrEarth === 'heaven' ? '天糊' : '地糊';
-    const labelEn = flags.heavenOrEarth === 'heaven' ? 'Heavenly Hand' : 'Earthly Hand';
+  const buildSpecialItems = (base: HkFaanItem): HkFaanItem[] => {
+    const list: HkFaanItem[] = [base];
+    if (flags.heavenOrEarth !== "none") {
+      list.push({
+        id: flags.heavenOrEarth,
+        nameZh: flags.heavenOrEarth === "heaven" ? "天糊" : "地糊",
+        nameEn: flags.heavenOrEarth === "heaven" ? "Heavenly Hand" : "Earthly Hand",
+        faan: maxFaan,
+      });
+    } else {
+      if (flags.selfDraw) {
+        list.push({ id: "self_draw", nameZh: "自摸", nameEn: "Self-Draw", faan: 1 });
+      } else if (flags.robbingKong) {
+        list.push({ id: "robbing_kong", nameZh: "搶槓", nameEn: "Rob Kong", faan: 1 });
+      }
+      if (flags.lastTile) {
+        list.push({ id: "last_tile", nameZh: "海底撈月", nameEn: "Last Tile", faan: 1 });
+      }
+    }
+    if (!flowerInstantWin) {
+      list.push(
+        ...getFlowerItems(
+          flowers,
+          seatWind,
+          options.countFlowers,
+          options.countNoFlower
+        )
+      );
+    }
+    return list;
+  };
+
+  if (flags.heavenOrEarth !== "none" && !orphansWin && !nineGatesWin) {
+    const labelZh = flags.heavenOrEarth === "heaven" ? "天糊" : "地糊";
+    const labelEn = flags.heavenOrEarth === "heaven" ? "Heavenly Hand" : "Earthly Hand";
     return evaluateCandidate(
       [{ id: flags.heavenOrEarth, nameZh: labelZh, nameEn: labelEn, faan: maxFaan }],
       minFaan,
@@ -746,7 +778,12 @@ export function analyzeHkHand(params: {
   if (orphansWin) {
     candidates.push(
       evaluateCandidate(
-        [{ id: 'thirteen_orphans', nameZh: '十三幺', nameEn: 'Thirteen Orphans', faan: 13 }],
+        buildSpecialItems({
+          id: "thirteen_orphans",
+          nameZh: "十三幺",
+          nameEn: "Thirteen Orphans",
+          faan: 13,
+        }),
         minFaan,
         maxFaan,
         expectedHandCount,
@@ -758,13 +795,23 @@ export function analyzeHkHand(params: {
   if (nineGatesWin) {
     candidates.push(
       evaluateCandidate(
-        [{ id: 'nine_gates', nameZh: '九子連環', nameEn: 'Nine Gates', faan: 10 }],
+        buildSpecialItems({
+          id: "nine_gates",
+          nameZh: "九子連環",
+          nameEn: "Nine Gates",
+          faan: 10,
+        }),
         minFaan,
         maxFaan,
         expectedHandCount,
         actualHandCount
       )
     );
+  }
+
+  if (flags.heavenOrEarth !== "none") {
+    candidates.sort((a, b) => b.rawFaan - a.rawFaan);
+    return candidates[0];
   }
 
   for (const decomp of decomps) {

@@ -65,19 +65,31 @@ const FLOWER_CHIP_IDS = new Set([
   'eight_flowers',
 ]);
 
-const STANDALONE_CHIP_IDS = new Set([
+const STRICT_STANDALONE_IDS = new Set([
   "flower_hand",
   "eight_flowers",
-  "all_honors",
-  "all_terminals",
-  "nine_gates",
-  "big_winds",
+]);
+
+const IMPLICIT_CONCEALED_IDS = new Set([
+  "kan_kan_hu",
   "orphans",
-  "four_kongs",
+  "nine_gates",
   "heaven_earth",
 ]);
 
-const CONFLICT_PAIRS: ReadonlyArray<readonly [string, string]> = [
+const IMPLICIT_SELF_DRAW_IDS = new Set([
+  "kan_kan_hu",
+  "heaven_earth",
+]);
+
+const MIXED_TERM_BASE_IDS = [
+  "all_pungs",
+  "kan_kan_hu",
+  "big_winds",
+  "four_kongs",
+] as const;
+
+const CONFLICT_PAIRS: Array<readonly [string, string]> = [
   // Flush
   ["half_flush", "full_flush"],
 
@@ -122,7 +134,78 @@ const CONFLICT_PAIRS: ReadonlyArray<readonly [string, string]> = [
   ["robbing_kong", "self_draw"],
   ["robbing_kong", "kong_draw"],
   ["kan_kan_hu", "robbing_kong"],
+  ["heaven_earth", "self_draw"],
+  ["heaven_earth", "men_qing"],
+  ["heaven_earth", "kong_draw"],
+  ["heaven_earth", "robbing_kong"],
+  ["heaven_earth", "last_tile"],
+  ["heaven_earth", "four_kongs"],
+
+  // All Honors (字一色)
+  ["all_honors", "ping_hu"],
+  ["all_honors", "all_pungs"],
+  ["all_honors", "half_flush"],
+  ["all_honors", "full_flush"],
+  ["all_honors", "mixed_term"],
+  ["all_honors", "all_terminals"],
+
+  // All Terminals (清么九 — max 2 terminals per suit, so no 清一色)
+  ["all_terminals", "ping_hu"],
+  ["all_terminals", "all_pungs"],
+  ["all_terminals", "half_flush"],
+  ["all_terminals", "full_flush"],
+  ["all_terminals", "mixed_term"],
+  ["all_terminals", "round_wind"],
+  ["all_terminals", "seat_wind"],
+  ["all_terminals", "dragon"],
+  ["all_terminals", "small_dragons"],
+  ["all_terminals", "big_dragons"],
+  ["all_terminals", "small_winds"],
+  ["all_terminals", "big_winds"],
+
+  // Big Four Winds (大四喜 — all 4 meld slots are winds)
+  ["big_winds", "ping_hu"],
+  ["big_winds", "all_pungs"],
+  ["big_winds", "full_flush"],
+  ["big_winds", "round_wind"],
+  ["big_winds", "seat_wind"],
+  ["big_winds", "dragon"],
+  ["big_winds", "small_dragons"],
+  ["big_winds", "big_dragons"],
+  ["big_winds", "small_winds"],
+
+  // Four Kongs (十八羅漢)
+  ["four_kongs", "ping_hu"],
+  ["four_kongs", "all_pungs"],
 ];
+
+// 十三幺 & 九子連環 only combine with 自摸, 海底撈月, 搶槓, 天/地糊 (+ flowers)
+for (const blocked of [
+  "ping_hu",
+  "men_qing",
+  "round_wind",
+  "seat_wind",
+  "dragon",
+  "kong_draw",
+  "all_pungs",
+  "half_flush",
+  "mixed_term",
+  "small_dragons",
+  "small_winds",
+  "full_flush",
+  "big_dragons",
+  "kan_kan_hu",
+  "all_honors",
+  "all_terminals",
+  "big_winds",
+  "four_kongs",
+  "nine_gates",
+]) {
+  CONFLICT_PAIRS.push(["orphans", blocked]);
+  if (blocked !== "nine_gates") {
+    CONFLICT_PAIRS.push(["nine_gates", blocked]);
+  }
+}
 
 const CONFLICT_MAP: Record<string, string[]> = {};
 for (const [a, b] of CONFLICT_PAIRS) {
@@ -130,49 +213,14 @@ for (const [a, b] of CONFLICT_PAIRS) {
   (CONFLICT_MAP[b] ??= []).push(a);
 }
 
-const QUICK_CHIPS: readonly QuickChip[] = [
-  { id: 'ping_hu', zh: '平糊', en: 'All Seq', faan: 1, maxCount: 1, group: 'basic' },
-  { id: 'men_qing', zh: '門前清', en: 'Concealed', faan: 1, maxCount: 1, group: 'basic' },
-  { id: 'self_draw', zh: '自摸', en: 'Self-Draw', faan: 1, maxCount: 1, group: 'basic' },
-  { id: 'round_wind', zh: '圈風', en: 'Round Wind', faan: 1, maxCount: 1, group: 'basic' },
-  { id: 'seat_wind', zh: '門風', en: 'Seat Wind', faan: 1, maxCount: 1, group: 'basic' },
-  { id: 'dragon', zh: '三元牌', en: 'Dragon', faan: 1, maxCount: 3, group: 'basic' },
-  { id: 'no_flower', zh: '無花', en: 'No Flower', faan: 1, maxCount: 1, group: 'basic' },
-  { id: 'seat_flower', zh: '正花', en: 'Seat Flower', faan: 1, maxCount: 2, group: 'basic' },
-  { id: 'flower_set', zh: '一台花', en: 'Flower Set', faan: 2, maxCount: 2, group: 'basic' },
-  { id: 'flower_hand', zh: '花糊 (7花)', en: 'Flower Hand (7)', faan: 3, maxCount: 1, group: 'basic' },
-  { id: 'kong_draw', zh: '槓上開花', en: 'Kong Bloom', faan: 1, maxCount: 1, group: 'basic' },
-  { id: 'last_tile', zh: '海底撈月', en: 'Last Tile', faan: 1, maxCount: 1, group: 'basic' },
-  { id: 'robbing_kong', zh: '搶槓', en: 'Rob Kong', faan: 1, maxCount: 1, group: 'basic' },
-  { id: 'all_pungs', zh: '對對糊', en: 'All Pungs', faan: 3, maxCount: 1, group: 'pattern' },
-  { id: 'half_flush', zh: '混一色', en: 'Half Flush', faan: 3, maxCount: 1, group: 'pattern' },
-  { id: 'mixed_term', zh: '混幺九(+1)', en: 'Mix Term(+1)', faan: 1, maxCount: 1, group: 'pattern' },
-  { id: 'small_dragons', zh: '小三元', en: 'Sm Dragons', faan: 5, maxCount: 1, group: 'pattern' },
-  { id: 'small_winds', zh: '小四喜', en: 'Sm Winds', faan: 6, maxCount: 1, group: 'pattern' },
-  { id: 'full_flush', zh: '清一色', en: 'Full Flush', faan: 7, maxCount: 1, group: 'pattern' },
-  { id: 'big_dragons', zh: '大三元', en: 'Big Dragons', faan: 8, maxCount: 1, group: 'pattern' },
-  { id: 'eight_flowers', zh: '八仙過海', en: '8 Flowers', faan: 8, maxCount: 1, group: 'limit' },
-  { id: 'kan_kan_hu', zh: '坎坎糊', en: 'KanKanHu', faan: 8, maxCount: 1, group: 'limit' },
-  { id: 'all_honors', zh: '字一色', en: 'All Honors', faan: 10, maxCount: 1, group: 'limit' },
-  { id: 'all_terminals', zh: '清么九', en: 'All Terms', faan: 10, maxCount: 1, group: 'limit' },
-  { id: 'nine_gates', zh: '九子連環', en: 'Nine Gates', faan: 10, maxCount: 1, group: 'limit' },
-  { id: 'big_winds', zh: '大四喜', en: 'Big Winds', faan: 13, maxCount: 1, group: 'limit' },
-  { id: 'orphans', zh: '十三幺', en: '13 Orphans', faan: 13, maxCount: 1, group: 'limit' },
-  { id: 'four_kongs', zh: '十八羅漢', en: '4 Kongs', faan: 13, maxCount: 1, group: 'limit' },
-  { id: 'heaven_earth', zh: '天/地糊', en: 'Heaven/Earth', faan: 13, maxCount: 1, group: 'limit' },
-];
-
-const MELD_LABEL: Record<HkMeldType, { zh: string; en: string }> = {
-  chi: { zh: '上', en: 'Chi' },
-  pon: { zh: '碰', en: 'Pon' },
-  open_kong: { zh: '明槓', en: 'O.Kong' },
-  closed_kong: { zh: '暗槓', en: 'C.Kong' },
-};
-
 function getChipLabel(chipId: string, isZh: boolean): string {
   const found = QUICK_CHIPS.find((c) => c.id === chipId);
   if (!found) return chipId;
   return isZh ? found.zh : found.en;
+}
+
+function hasMixedTermBase(quickCounts: Record<string, number>): boolean {
+  return MIXED_TERM_BASE_IDS.some((id) => (quickCounts[id] ?? 0) > 0);
 }
 
 function getEffectiveChipMax(
@@ -191,11 +239,11 @@ function getEffectiveChipMax(
   return chip.maxCount;
 }
 
-function getActiveStandaloneId(
+function getActiveStrictStandaloneId(
   quickCounts: Record<string, number>,
   options: HkRuleOptions
 ): string | null {
-  for (const id of STANDALONE_CHIP_IDS) {
+  for (const id of STRICT_STANDALONE_IDS) {
     if (!isQuickChipEnabled(id, options)) continue;
     if ((quickCounts[id] ?? 0) > 0) return id;
   }
@@ -208,7 +256,7 @@ function getConflictReason(
   options: HkRuleOptions,
   isZh: boolean
 ): string | null {
-  const activeStandalone = getActiveStandaloneId(quickCounts, options);
+  const activeStandalone = getActiveStrictStandaloneId(quickCounts, options);
   if (activeStandalone && activeStandalone !== chipId) {
     return getChipLabel(activeStandalone, isZh);
   }
@@ -230,24 +278,38 @@ function getConflictReason(
     }
   }
 
-  // Keep standalone limit hands clickable even if 自摸 is pre-selected
-  if (STANDALONE_CHIP_IDS.has(chipId)) {
+  // Flower instant-win limits stay clickable even with 自摸 pre-selected
+  if (STRICT_STANDALONE_IDS.has(chipId)) {
     return null;
   }
 
-  if (
-    (quickCounts.kan_kan_hu ?? 0) > 0 &&
-    (chipId === "men_qing" || chipId === "self_draw")
-  ) {
-    return getChipLabel("kan_kan_hu", isZh);
+  if (chipId === "men_qing") {
+    for (const id of IMPLICIT_CONCEALED_IDS) {
+      if ((quickCounts[id] ?? 0) > 0) {
+        return getChipLabel(id, isZh);
+      }
+    }
+  }
+
+  if (chipId === "self_draw") {
+    for (const id of IMPLICIT_SELF_DRAW_IDS) {
+      if ((quickCounts[id] ?? 0) > 0) {
+        return getChipLabel(id, isZh);
+      }
+    }
   }
 
   const conflicts = CONFLICT_MAP[chipId];
   if (conflicts) {
     for (const otherId of conflicts) {
-      if ((quickCounts[otherId] ?? 0) > 0) {
+      if ((quickCounts[otherId] ?? 0) <= 0) continue;
+      // Allow clicking 十三幺/九子連環/坎坎糊/天/地糊 even when 門前清 or 自摸 is pre-selected
+      if (otherId === "men_qing" && IMPLICIT_CONCEALED_IDS.has(chipId)) continue;
+      if (otherId === "self_draw" && IMPLICIT_SELF_DRAW_IDS.has(chipId)) continue;
+      if (otherId === "robbing_kong" && chipId === "kan_kan_hu") {
         return getChipLabel(otherId, isZh);
       }
+      return getChipLabel(otherId, isZh);
     }
   }
 
@@ -368,24 +430,22 @@ export function HkFaanCalcModal({
     (quickCounts.no_flower ?? 0) > 0;
 
   const quickSummary = useMemo(() => {
-    const activeStandalone = getActiveStandaloneId(quickCounts, options);
+    const activeStandalone = getActiveStrictStandaloneId(quickCounts, options);
+    const hideMenQing = Array.from(IMPLICIT_CONCEALED_IDS).some(
+      (id) => (quickCounts[id] ?? 0) > 0
+    );
+    const hideSelfDraw = Array.from(IMPLICIT_SELF_DRAW_IDS).some(
+      (id) => (quickCounts[id] ?? 0) > 0
+    );
     let raw = 0;
     const names: string[] = [];
     for (const chip of QUICK_CHIPS) {
       if (!isQuickChipEnabled(chip.id, options)) continue;
       if (activeStandalone && chip.id !== activeStandalone) continue;
       if (quickHasNoFlower && FLOWER_CHIP_IDS.has(chip.id)) continue;
-      if (
-        (quickCounts.kan_kan_hu ?? 0) > 0 &&
-        (chip.id === "men_qing" || chip.id === "self_draw")
-      ) {
-        continue;
-      }
-      if (
-        chip.id === "mixed_term" &&
-        (quickCounts.all_pungs ?? 0) <= 0 &&
-        (quickCounts.kan_kan_hu ?? 0) <= 0
-      ) {
+      if (hideMenQing && chip.id === "men_qing") continue;
+      if (hideSelfDraw && chip.id === "self_draw") continue;
+      if (chip.id === "mixed_term" && !hasMixedTermBase(quickCounts)) {
         continue;
       }
       if (
@@ -573,21 +633,23 @@ export function HkFaanCalcModal({
         }
         const maxAllowed = getEffectiveChipMax(chip, prev);
         if (cur >= maxAllowed) return prev;
-        if (STANDALONE_CHIP_IDS.has(chip.id)) {
+        if (STRICT_STANDALONE_IDS.has(chip.id)) {
           return { [chip.id]: 1 };
         }
         const copy = { ...prev };
-        if (chip.id === "kan_kan_hu") {
+        if (IMPLICIT_CONCEALED_IDS.has(chip.id)) {
           delete copy.men_qing;
+        }
+        if (IMPLICIT_SELF_DRAW_IDS.has(chip.id)) {
           delete copy.self_draw;
-          delete copy.robbing_kong;
-        } else if (chip.id === "no_flower") {
+        }
+        if (chip.id === "no_flower") {
           for (const id of FLOWER_CHIP_IDS) {
             delete copy[id];
           }
         } else if (FLOWER_CHIP_IDS.has(chip.id)) {
           delete copy.no_flower;
-        } else if (chip.id === "mixed_term" && !copy.kan_kan_hu) {
+        } else if (chip.id === "mixed_term" && !hasMixedTermBase(copy)) {
           copy.all_pungs = 1;
         }
         copy[chip.id] = Math.min(maxAllowed, cur + delta);
@@ -598,9 +660,7 @@ export function HkFaanCalcModal({
       const copy = { ...prev };
       if (next === 0) {
         delete copy[chip.id];
-        if (chip.id === "all_pungs" && !copy.kan_kan_hu) {
-          delete copy.mixed_term;
-        } else if (chip.id === "kan_kan_hu" && !copy.all_pungs) {
+        if (!hasMixedTermBase(copy)) {
           delete copy.mixed_term;
         }
         return copy;

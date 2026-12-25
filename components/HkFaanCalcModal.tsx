@@ -34,6 +34,7 @@ import {
 
 export interface HkFaanCalcResult {
   faan: number;
+  rawFaan?: number;
   breakdown: string;
 }
 
@@ -43,6 +44,7 @@ interface HkFaanCalcModalProps {
   initialSeatWind: Wind;
   initialSelfDraw?: boolean;
   playerLabel?: string;
+  applyMode?: 'apply' | 'handoff';
   onClose: () => void;
   onApply?: (result: HkFaanCalcResult) => void;
 }
@@ -381,6 +383,7 @@ export function HkFaanCalcModal({
   playerLabel,
   onClose,
   onApply,
+  applyMode = 'apply',
 }: HkFaanCalcModalProps) {
   const { lang, t } = useLang();
   const isZh = lang === 'zh-HK';
@@ -1411,13 +1414,48 @@ export function HkFaanCalcModal({
 
         {/* Footer CTA */}
         <div className="border-t border-emerald-800 bg-emerald-950 px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
-          {onApply ? (
+          {onApply && applyMode === 'handoff' ? (
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={onClose}
+                className="shrink-0 rounded-xl border border-emerald-700 bg-emerald-900/70 px-4 py-3 text-sm font-bold text-emerald-200 transition hover:bg-emerald-800 active:scale-[0.98]"
+              >
+                {isZh ? '關閉' : 'Close'}
+              </button>
+              <button
+                type="button"
+                disabled={!activeReady}
+                onClick={() =>
+                  onApply({
+                    faan: activeFaan,
+                  rawFaan: activeRaw,
+                    breakdown: activeBreakdown,
+                  })
+                }
+                className={`flex-1 rounded-xl py-3 text-base font-bold transition ${
+                  activeReady
+                    ? 'bg-amber-400 text-emerald-950 shadow-lg hover:bg-amber-300 active:scale-[0.98]'
+                    : 'cursor-not-allowed bg-emerald-900 text-emerald-500'
+                }`}
+              >
+                {activeReady
+                  ? isZh
+                    ? `代入記錄此局（${activeFaan} 番）`
+                    : `Record Round (${activeFaan}F)`
+                  : isZh
+                  ? `達 ${config.minFaan} 番即可代入`
+                  : `Need ${config.minFaan}F+ to record`}
+              </button>
+            </div>
+          ) : onApply ? (
             <button
               type="button"
               disabled={!activeReady}
               onClick={() =>
                 onApply({
                   faan: activeFaan,
+                  rawFaan: activeRaw,
                   breakdown: activeBreakdown,
                 })
               }

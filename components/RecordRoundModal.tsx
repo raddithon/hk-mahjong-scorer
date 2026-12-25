@@ -25,11 +25,19 @@ export interface NewRoundPayload {
   note?: string;
 }
 
+export interface RecordRoundPrefill {
+  faan: number;
+  rawFaan?: number;
+  note?: string;
+  type?: 'discard' | 'self_draw';
+}
+
 interface RecordRoundModalProps {
   players: Player[];
   config: MatchConfig;
   prevailingWind?: Wind;
   initialRound?: Round;
+  prefill?: RecordRoundPrefill;
   onClose: () => void;
   onSave: (payload: NewRoundPayload) => void;
 }
@@ -59,6 +67,57 @@ function parseManualValue(raw: string): { value: number; valid: boolean } {
     return { value: 0, valid: false };
   }
   return { value: num === 0 ? 0 : num, valid: true };
+}
+
+function parseFaanSum(
+  raw: string,
+  config: Pick<MatchConfig, 'minFaan' | 'maxFaan'>
+): {
+  status: 'ok' | 'empty' | 'invalid' | 'below_min';
+  rawFaan: number;
+  effectiveFaan: number;
+  isCapped: boolean;
+} {
+  const trimmed = raw.trim();
+  if (trimmed === '') {
+    return {
+      status: 'empty',
+      rawFaan: 0,
+      effectiveFaan: config.minFaan,
+      isCapped: false,
+    };
+  }
+  if (!/^\d+$/.test(trimmed)) {
+    return {
+      status: 'invalid',
+      rawFaan: 0,
+      effectiveFaan: config.minFaan,
+      isCapped: false,
+    };
+  }
+  const num = Number(trimmed);
+  if (!Number.isSafeInteger(num)) {
+    return {
+      status: 'invalid',
+      rawFaan: 0,
+      effectiveFaan: config.minFaan,
+      isCapped: false,
+    };
+  }
+  if (num < config.minFaan) {
+    return {
+      status: 'below_min',
+      rawFaan: num,
+      effectiveFaan: config.minFaan,
+      isCapped: false,
+    };
+  }
+  return {
+    status: 'ok',
+    rawFaan: num,
+    effectiveFaan: Math.min(num, config.maxFaan),
+    isCapped: num > config.maxFaan,
+  };
 }
 
 function detectFalseWinRound(
@@ -204,6 +263,7 @@ export function RecordRoundModal({
   config,
   prevailingWind = 'E',
   initialRound,
+  prefill,
   onClose,
   onSave,
 }: RecordRoundModalProps) {
@@ -230,7 +290,9 @@ export function RecordRoundModal({
       : 'faan'
   );
   const [faanType, setFaanType] = useState<FaanMode>(
-    initialMultiWin
+    prefill?.type
+      ? prefill.type
+      : initialMultiWin
       ? 'multi_win'
       : initialRound && initialRound.type !== 'manual'
       ? initialRound.type
@@ -240,8 +302,12 @@ export function RecordRoundModal({
     initialRound?.winnerId ?? players[0]?.id ?? ''
   );
   const [loserId, setLoserId] = useState<string>(initialRound?.loserId ?? '');
-  const [faan, setFaan] = useState<number>(
-    initialRound?.faan ?? config.minFaan
+  const initialFaanVal = prefill
+    ? Math.min(Math.max(config.minFaan, prefill.faan), config.maxFaan)
+    : initialRound?.faan ?? config.minFaan;
+  const [faan, setFaan] = useState<number>(initialFaanVal);
+  const [faanInput, setFaanInput] = useState<string>(
+    String(prefill?.rawFaan ?? initialFaanVal)
   );
   const [multiLoserId, setMultiLoserId] = useState<string>(
     initialMultiWin?.loserId ?? ''
@@ -257,6 +323,16 @@ export function RecordRoundModal({
       ])
     )
   );
+  const [multiFaanInputMap, setMultiFaanInputMap] = useState<
+    Record<string, string>
+  >(() =>
+    Object.fromEntries(
+      players.map((p) => [
+        p.id,
+        String(initialMultiWin?.faanMap[p.id] ?? config.minFaan),
+      ])
+    )
+  );
   const [falseWinOffenderId, setFalseWinOffenderId] = useState<string>(
     initialFalseWin?.offenderId ?? players[0]?.id ?? ''
   );
@@ -268,7 +344,7 @@ export function RecordRoundModal({
       ? initialFalseWin.extraNote
       : initialMultiWin
       ? initialMultiWin.extraNote
-      : initialRound?.note ?? ''
+      : prefill?.note ?? initialRound?.note ?? ''
   );
   const [manualInputs, setManualInputs] = useState<Record<string, string>>(() =>
     Object.fromEntries(
@@ -394,11 +470,23 @@ export function RecordRoundModal({
     };
   }, [players, manualInputs]);
 
+  const parsedFaan = useMemo(
+    () => parseFaanSum(faanInput, config),
+    [faanInput, config]
+  );
+
+  const allMultiFaanValid =
+    multiWinAnalysis.winnerPlayers.length > 0 &&
+    multiWinAnalysis.winnerPlayers.every(
+      (w) => parseFaanSum(multiFaanInputMap[w.id] ?? '', config).status === 'ok'
+    );
+
   const canSave =
     tab === 'faan'
       ? faanType === 'multi_win'
-        ? multiWinAnalysis.deltas !== null
-        : faanDeltas !== null
+        ? multiWinAnalysis.deltas !== null && allMultiFaanValid
+        : faanDeltas !== null &&
+          (faanType === 'draw' || parsedFaan.status === 'ok')
       : tab === 'false_win'
       ? falseWinAnalysis.deltas !== null
       : manualAnalysis.allValid &&
@@ -437,10 +525,70 @@ export function RecordRoundModal({
     });
   }
 
+  function handleChangeFaanInput(raw: string) {
+    const cleaned = raw.replace(/[^\d]/g, '').slice(0, 3);
+    setFaanInput(cleaned);
+    const parsed = parseFaanSum(cleaned, config);
+    if (parsed.status === 'ok') {
+      setFaan(parsed.effectiveFaan);
+    }
+  }
+
+  function handleStepFaan(delta: number) {
+    if (parsedFaan.status !== 'ok') {
+      setFaan(config.minFaan);
+      setFaanInput(String(config.minFaan));
+      return;
+    }
+    const next =
+      delta > 0
+        ? Math.min(config.maxFaan, parsedFaan.rawFaan + delta)
+        : Math.max(config.minFaan, parsedFaan.rawFaan + delta);
+    setFaan(next);
+    setFaanInput(String(next));
+  }
+
+  function handleSelectFaanOption(option: number) {
+    setFaan(option);
+    setFaanInput(String(option));
+  }
+
+  function handleChangeMultiFaanInput(playerId: string, raw: string) {
+    const cleaned = raw.replace(/[^\d]/g, '').slice(0, 3);
+    setMultiFaanInputMap((prev) => ({ ...prev, [playerId]: cleaned }));
+    const parsed = parseFaanSum(cleaned, config);
+    if (parsed.status === 'ok') {
+      setMultiFaanMap((prev) => ({
+        ...prev,
+        [playerId]: parsed.effectiveFaan,
+      }));
+    }
+  }
+
+  function handleStepMultiFaan(playerId: string, delta: number) {
+    const parsed = parseFaanSum(multiFaanInputMap[playerId] ?? '', config);
+    if (parsed.status !== 'ok') {
+      setMultiFaanMap((prev) => ({ ...prev, [playerId]: config.minFaan }));
+      setMultiFaanInputMap((prev) => ({
+        ...prev,
+        [playerId]: String(config.minFaan),
+      }));
+      return;
+    }
+    const next =
+      delta > 0
+        ? Math.min(config.maxFaan, parsed.rawFaan + delta)
+        : Math.max(config.minFaan, parsed.rawFaan + delta);
+    setMultiFaanMap((prev) => ({ ...prev, [playerId]: next }));
+    setMultiFaanInputMap((prev) => ({ ...prev, [playerId]: String(next) }));
+  }
+
   function handleApplyCalculatedFaan(result: HkFaanCalcResult) {
     if (!calcTarget) return;
+    const displayRaw = result.rawFaan ?? result.faan;
     if (calcTarget.mode === 'single') {
       setFaan(result.faan);
+      setFaanInput(String(displayRaw));
       if (result.breakdown) {
         setNote(result.breakdown.slice(0, 120));
       }
@@ -448,6 +596,10 @@ export function RecordRoundModal({
       setMultiFaanMap((prev) => ({
         ...prev,
         [calcTarget.playerId]: result.faan,
+      }));
+      setMultiFaanInputMap((prev) => ({
+        ...prev,
+        [calcTarget.playerId]: String(displayRaw),
       }));
       if (result.breakdown) {
         const wName =
@@ -486,9 +638,26 @@ export function RecordRoundModal({
             (p) => `${p.name} ${multiFaanMap[p.id] ?? config.minFaan}${unit}`
           )
           .join(', ');
+        const cappedTags = multiWinAnalysis.winnerPlayers
+          .map((p) => {
+            const parsedW = parseFaanSum(multiFaanInputMap[p.id] ?? '', config);
+            if (!parsedW.isCapped) return null;
+            return isZh
+              ? `${p.name}原計${parsedW.rawFaan}番封頂`
+              : `${p.name} raw ${parsedW.rawFaan}F capped`;
+          })
+          .filter((tag): tag is string => tag !== null);
+        const extraNote = [
+          ...(cappedTags.length > 0 &&
+          !trimmedNote?.includes('原計') &&
+          !trimmedNote?.includes('raw ')
+            ? [cappedTags.join(isZh ? '、' : ', ')]
+            : []),
+          ...(trimmedNote ? [trimmedNote] : []),
+        ].join(' · ');
         const composedNote = [
           `${title} · ${winnersSummary} ← ${loserName}`,
-          trimmedNote,
+          extraNote,
         ]
           .filter(Boolean)
           .join(' · ');
@@ -502,13 +671,27 @@ export function RecordRoundModal({
       }
 
       if (faanDeltas) {
+        const capTag =
+          faanType !== 'draw' && parsedFaan.isCapped
+            ? isZh
+              ? `原計 ${parsedFaan.rawFaan} 番，封頂`
+              : `raw ${parsedFaan.rawFaan}F, capped`
+            : undefined;
+        const shouldAddCapTag =
+          capTag !== undefined &&
+          !trimmedNote?.includes('原計') &&
+          !trimmedNote?.includes('raw ');
+        const finalNote = shouldAddCapTag
+          ? [capTag, trimmedNote].filter(Boolean).join(' · ')
+          : trimmedNote;
+
         onSave({
           type: faanType,
           winnerId: faanType === 'draw' ? undefined : winnerId,
           loserId: needsLoser ? loserId : undefined,
-          faan: faanType === 'draw' ? undefined : faan,
+          faan: faanType === 'draw' ? undefined : parsedFaan.effectiveFaan,
           deltas: faanDeltas,
-          note: trimmedNote,
+          note: finalNote,
         });
       }
       return;
@@ -539,6 +722,8 @@ export function RecordRoundModal({
   }
 
   const currentDiscardPayout = getDiscardPayout(faan, config);
+  const currentSelfDrawEach = roundMoney(currentDiscardPayout * 0.5);
+  const currentSelfDrawTotal = roundMoney(currentSelfDrawEach * 3);
   const fullCap = config.maxMoney;
   const halfCap = config.maxMoney / 2;
   const isHalfCapActive =
@@ -632,6 +817,22 @@ export function RecordRoundModal({
         <div className="flex-1 space-y-5 overflow-y-auto px-5 py-4">
           {tab === 'faan' ? (
             <>
+              {prefill && (
+                <div className="rounded-xl border border-amber-400/50 bg-amber-400/10 px-3 py-2 text-xs text-amber-200">
+                  {isZh
+                    ? `已從計番機代入 ${prefill.faan} 番${
+                        prefill.rawFaan && prefill.rawFaan > prefill.faan
+                          ? `（原計 ${prefill.rawFaan} 番，封頂）`
+                          : ''
+                      }，請確認贏家／輸家後儲存。`
+                    : `Loaded ${prefill.faan}F from calculator${
+                        prefill.rawFaan && prefill.rawFaan > prefill.faan
+                          ? ` (raw ${prefill.rawFaan}F, capped)`
+                          : ''
+                      }. Confirm players and save.`}
+                </div>
+              )}
+
               {/* Outcome Type Selector */}
               <div className="space-y-1.5">
                 <div className="grid grid-cols-3 gap-1.5">
@@ -826,17 +1027,115 @@ export function RecordRoundModal({
                                 </span>
                               </div>
                             </div>
+                            {(() => {
+                              const rawW =
+                                multiFaanInputMap[winner.id] ??
+                                String(winnerFaan);
+                              const parsedW = parseFaanSum(rawW, config);
+                              return (
+                                <div className="mb-2 space-y-1">
+                                  <div className="flex items-center gap-1.5">
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        handleStepMultiFaan(winner.id, -1)
+                                      }
+                                      disabled={
+                                        parsedW.status === 'ok' &&
+                                        parsedW.rawFaan <= config.minFaan
+                                      }
+                                      aria-label={
+                                        isZh ? '減 1 番' : 'Decrease faan'
+                                      }
+                                      className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-emerald-700 bg-emerald-950/70 text-base font-bold text-white transition hover:bg-emerald-800 active:scale-95 disabled:opacity-35"
+                                    >
+                                      −
+                                    </button>
+                                    <div
+                                      className={`flex h-9 flex-1 items-center justify-center gap-1 rounded-lg border bg-emerald-950/70 px-2 ${
+                                        parsedW.status === 'ok'
+                                          ? 'border-amber-400/60'
+                                          : 'border-rose-400/80'
+                                      }`}
+                                    >
+                                      <input
+                                        type="text"
+                                        inputMode="numeric"
+                                        pattern="[0-9]*"
+                                        value={rawW}
+                                        onFocus={(e) => e.currentTarget.select()}
+                                        onChange={(e) =>
+                                          handleChangeMultiFaanInput(
+                                            winner.id,
+                                            e.target.value
+                                          )
+                                        }
+                                        placeholder={`${config.minFaan}-${config.maxFaan}`}
+                                        aria-label={
+                                          isZh
+                                            ? `${winner.name}總番數`
+                                            : `${winner.name} total faan`
+                                        }
+                                        className="w-14 bg-transparent text-center text-base font-extrabold text-amber-300 tabular-nums placeholder:text-emerald-400/40 focus:outline-none"
+                                      />
+                                      <span className="text-xs font-semibold text-emerald-200/80">
+                                        {t.faanUnit}
+                                      </span>
+                                    </div>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        handleStepMultiFaan(winner.id, 1)
+                                      }
+                                      disabled={
+                                        parsedW.status === 'ok' &&
+                                        parsedW.rawFaan >= config.maxFaan
+                                      }
+                                      aria-label={
+                                        isZh ? '加 1 番' : 'Increase faan'
+                                      }
+                                      className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-amber-400/60 bg-amber-400/20 text-base font-bold text-amber-200 transition hover:bg-amber-400/30 active:scale-95 disabled:opacity-35"
+                                    >
+                                      +
+                                    </button>
+                                  </div>
+                                  {parsedW.status === 'ok' &&
+                                    parsedW.isCapped && (
+                                      <p className="text-center text-[10px] font-semibold text-amber-300 tabular-nums">
+                                        {isZh
+                                          ? `原計 ${parsedW.rawFaan} 番 → 以 ${parsedW.effectiveFaan} 番封頂`
+                                          : `Raw ${parsedW.rawFaan}F → capped at ${parsedW.effectiveFaan}F`}
+                                      </p>
+                                    )}
+                                  {parsedW.status !== 'ok' && (
+                                    <p className="text-center text-[10px] font-semibold text-rose-300">
+                                      {parsedW.status === 'below_min'
+                                        ? isZh
+                                          ? `未夠 ${config.minFaan} 番起糊`
+                                          : `Below ${config.minFaan}F min`
+                                        : isZh
+                                        ? `請輸入 ${config.minFaan} 番以上整數`
+                                        : `Enter ${config.minFaan}F+ whole number`}
+                                    </p>
+                                  )}
+                                </div>
+                              );
+                            })()}
                             <div className="grid grid-cols-4 gap-1.5">
                               {faanOptions.map((option) => (
                                 <button
                                   key={option}
                                   type="button"
-                                  onClick={() =>
+                                  onClick={() => {
                                     setMultiFaanMap((prev) => ({
                                       ...prev,
                                       [winner.id]: option,
-                                    }))
-                                  }
+                                    }));
+                                    setMultiFaanInputMap((prev) => ({
+                                      ...prev,
+                                      [winner.id]: String(option),
+                                    }));
+                                  }}
                                   className={`rounded-lg py-2 text-xs font-bold tabular-nums transition active:scale-95 ${
                                     winnerFaan === option
                                       ? 'bg-amber-400 text-emerald-950 shadow-sm'
@@ -1004,12 +1303,12 @@ export function RecordRoundModal({
                         </div>
                       )}
 
-                      {/* Faan Picker */}
+                      {/* Faan Picker (Direct Sum Input + Quick Presets) */}
                       <div>
                         <div className="mb-2 flex items-center justify-between gap-2">
                           <div className="flex items-center gap-2">
                             <p className="text-xs font-semibold text-emerald-200">
-                              {t.faan}
+                              {isZh ? '總番數' : 'Total Faan'}
                             </p>
                             <button
                               type="button"
@@ -1020,18 +1319,114 @@ export function RecordRoundModal({
                             </button>
                           </div>
                           <span className="text-[11px] text-amber-300/90 tabular-nums">
-                            {t.roundTypes.discard}:{' '}
-                            {formatMoney(currentDiscardPayout)}
+                            {parsedFaan.status !== 'ok'
+                              ? '—'
+                              : faanType === 'self_draw'
+                              ? isZh
+                                ? `每家 ${formatMoney(currentSelfDrawEach)} · 共 ${formatMoney(currentSelfDrawTotal)}`
+                                : `${formatMoney(currentSelfDrawEach)} ea · ${formatMoney(currentSelfDrawTotal)}`
+                              : faanType === 'bao_self_draw'
+                              ? `${t.roundTypes.bao_self_draw}: ${formatMoney(currentSelfDrawTotal)}`
+                              : `${t.roundTypes.discard}: ${formatMoney(currentDiscardPayout)}`}
                           </span>
                         </div>
+
+                        <div className="mb-2.5 space-y-1.5 rounded-2xl border border-emerald-700/80 bg-emerald-950/60 p-2.5">
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => handleStepFaan(-1)}
+                              disabled={
+                                parsedFaan.status === 'ok' &&
+                                parsedFaan.rawFaan <= config.minFaan
+                              }
+                              aria-label={isZh ? '減 1 番' : 'Decrease faan'}
+                              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-emerald-700 bg-emerald-900 text-xl font-bold text-white transition hover:bg-emerald-800 active:scale-95 disabled:opacity-35"
+                            >
+                              −
+                            </button>
+                            <div
+                              className={`flex h-11 flex-1 items-center justify-center gap-1 rounded-xl border bg-emerald-900/70 px-3 transition focus-within:ring-2 ${
+                                parsedFaan.status === 'ok'
+                                  ? 'border-amber-400/70 focus-within:ring-amber-400/40'
+                                  : 'border-rose-400/80 focus-within:ring-rose-400/40'
+                              }`}
+                            >
+                              <input
+                                type="text"
+                                inputMode="numeric"
+                                pattern="[0-9]*"
+                                value={faanInput}
+                                onFocus={(e) => e.currentTarget.select()}
+                                onChange={(e) =>
+                                  handleChangeFaanInput(e.target.value)
+                                }
+                                placeholder={`${config.minFaan}-${config.maxFaan}`}
+                                aria-label={
+                                  isZh
+                                    ? '直接輸入總番數'
+                                    : 'Direct total faan input'
+                                }
+                                className="w-16 bg-transparent text-center text-2xl font-extrabold text-amber-300 tabular-nums placeholder:text-emerald-400/40 focus:outline-none"
+                              />
+                              <span className="text-sm font-bold text-emerald-200/85">
+                                {t.faanUnit}
+                              </span>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => handleStepFaan(1)}
+                              disabled={
+                                parsedFaan.status === 'ok' &&
+                                parsedFaan.rawFaan >= config.maxFaan
+                              }
+                              aria-label={isZh ? '加 1 番' : 'Increase faan'}
+                              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-amber-400/70 bg-amber-400/20 text-xl font-bold text-amber-200 transition hover:bg-amber-400/30 active:scale-95 disabled:opacity-35"
+                            >
+                              +
+                            </button>
+                          </div>
+
+                          {parsedFaan.status === 'ok' ? (
+                            <p className="text-center text-[11px] text-emerald-200/75 tabular-nums">
+                              {parsedFaan.isCapped ? (
+                                <span className="font-semibold text-amber-300">
+                                  {isZh
+                                    ? `原計 ${parsedFaan.rawFaan} 番 → 以 ${parsedFaan.effectiveFaan} 番封頂計算`
+                                    : `Raw ${parsedFaan.rawFaan}F → capped at ${parsedFaan.effectiveFaan}F`}
+                                </span>
+                              ) : isZh ? (
+                                '可直接輸入總番數，或點選下方快捷鍵'
+                              ) : (
+                                'Type total faan directly or tap a preset below'
+                              )}
+                            </p>
+                          ) : (
+                            <p className="text-center text-[11px] font-semibold text-rose-300">
+                              {parsedFaan.status === 'empty'
+                                ? isZh
+                                  ? `請輸入總番數（${config.minFaan} 番起糊）`
+                                  : `Enter total faan (${config.minFaan}F min)`
+                                : parsedFaan.status === 'below_min'
+                                ? isZh
+                                  ? `未夠 ${config.minFaan} 番起糊（目前 ${parsedFaan.rawFaan} 番）`
+                                  : `Below ${config.minFaan}F minimum (${parsedFaan.rawFaan}F)`
+                                : isZh
+                                ? '請輸入有效整數番數'
+                                : 'Enter a valid whole number'}
+                            </p>
+                          )}
+                        </div>
+
                         <div className="grid grid-cols-4 gap-1.5">
                           {faanOptions.map((option) => (
                             <button
                               key={option}
                               type="button"
-                              onClick={() => setFaan(option)}
+                              onClick={() => handleSelectFaanOption(option)}
                               className={`rounded-xl py-2.5 text-sm font-bold tabular-nums transition active:scale-95 ${
-                                faan === option
+                                parsedFaan.status === 'ok' &&
+                                parsedFaan.effectiveFaan === option
                                   ? 'bg-amber-400 text-emerald-950 shadow-sm'
                                   : 'border border-emerald-700 bg-emerald-900/60 text-emerald-100 hover:bg-emerald-800'
                               }`}
@@ -1050,7 +1445,8 @@ export function RecordRoundModal({
                     <p className="mb-2 text-xs font-semibold text-emerald-200">
                       {isZh ? '本局結果預覽' : 'Round Preview'}
                     </p>
-                    {faanDeltas ? (
+                    {faanDeltas &&
+                    (faanType === 'draw' || parsedFaan.status === 'ok') ? (
                       <div className="grid grid-cols-2 gap-2">
                         {players.map((p) => {
                           const delta = faanDeltas[p.id] ?? 0;

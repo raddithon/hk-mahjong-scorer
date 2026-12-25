@@ -3,10 +3,14 @@
 import Link from 'next/link';
 import { useMemo, useState, useSyncExternalStore } from 'react';
 import { LangToggle, useLang } from '@/components/LangProvider';
-import { HkFaanCalcModal } from '@/components/HkFaanCalcModal';
+import {
+  HkFaanCalcModal,
+  type HkFaanCalcResult,
+} from '@/components/HkFaanCalcModal';
 import {
   RecordRoundModal,
   type NewRoundPayload,
+  type RecordRoundPrefill,
 } from '@/components/RecordRoundModal';
 import {
   calculateBalances,
@@ -57,6 +61,10 @@ export default function MatchPage() {
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [showPayouts, setShowPayouts] = useState(false);
   const [isCalcOpen, setIsCalcOpen] = useState(false);
+  const [roundPrefill, setRoundPrefill] = useState<{
+    key: number;
+    data: RecordRoundPrefill;
+  } | null>(null);
 
   const sortedPlayers = useMemo(
     () => (match ? getSortedPlayersBySeat(match.players) : []),
@@ -93,18 +101,40 @@ export default function MatchPage() {
 
   function handleOpenNewRound() {
     setEditingRound(null);
+    setRoundPrefill(null);
     setIsModalOpen(true);
   }
 
   function handleOpenEditRound(round: Round) {
     setConfirmDeleteId(null);
     setEditingRound(round);
+    setRoundPrefill(null);
     setIsModalOpen(true);
   }
 
   function handleCloseModal() {
     setIsModalOpen(false);
     setEditingRound(null);
+    setRoundPrefill(null);
+  }
+
+  function handleApplyFromStandaloneCalc(result: HkFaanCalcResult) {
+    const isSelfDraw =
+      /自摸|Self-Draw|槓上開花|Kong Bloom|坎坎糊|KanKanHu|天糊|Heavenly/.test(
+        result.breakdown
+      );
+    setIsCalcOpen(false);
+    setEditingRound(null);
+    setRoundPrefill({
+      key: Date.now(),
+      data: {
+        faan: result.faan,
+        rawFaan: result.rawFaan,
+        note: result.breakdown ? result.breakdown.slice(0, 120) : undefined,
+        type: isSelfDraw ? 'self_draw' : 'discard',
+      },
+    });
+    setIsModalOpen(true);
   }
 
   function handleSaveRound(payload: NewRoundPayload) {
@@ -551,11 +581,15 @@ export default function MatchPage() {
 
       {match && isModalOpen && (
         <RecordRoundModal
-          key={editingRound?.id ?? 'new'}
+          key={
+            editingRound?.id ??
+            (roundPrefill ? `prefill-${roundPrefill.key}` : 'new')
+          }
           players={sortedPlayers}
           config={match.config}
           prevailingWind={tableState?.prevailingWind ?? 'E'}
           initialRound={editingRound ?? undefined}
+          prefill={roundPrefill?.data}
           onClose={handleCloseModal}
           onSave={handleSaveRound}
         />
@@ -566,6 +600,8 @@ export default function MatchPage() {
           config={match.config}
           initialPrevailingWind={tableState?.prevailingWind ?? 'E'}
           initialSeatWind={tableState?.dealerSeat ?? 'E'}
+          applyMode="handoff"
+          onApply={handleApplyFromStandaloneCalc}
           onClose={() => setIsCalcOpen(false)}
         />
       )}

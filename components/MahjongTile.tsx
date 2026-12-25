@@ -143,14 +143,21 @@ function SouStick({
   h,
   color,
   rotate = 0,
+  w = 4.4,
 }: {
   x: number;
   y: number;
   h: number;
   color: string;
   rotate?: number;
+  w?: number;
 }) {
-  const w = 4.4;
+  const slim = w < 4;
+  const flare = slim ? 0.3 : 0.5;
+  const jointH = slim ? 2.0 : 2.3;
+  const gapH = slim ? 0.85 : 1;
+  const shineX = x - w * 0.14;
+
   return (
     <g transform={rotate ? `rotate(${rotate} ${x} ${y})` : undefined}>
       <rect
@@ -162,39 +169,39 @@ function SouStick({
         fill={color}
       />
       <rect
-        x={x - w / 2 - 0.5}
-        y={y - 1.15}
-        width={w + 1}
-        height={2.3}
-        rx={1}
+        x={x - w / 2 - flare}
+        y={y - jointH / 2}
+        width={w + flare * 2}
+        height={jointH}
+        rx={slim ? 0.8 : 1}
         fill={color}
       />
       <line
-        x1={x - w / 2 + 0.4}
+        x1={x - w / 2 + 0.35}
         y1={y}
-        x2={x + w / 2 - 0.4}
+        x2={x + w / 2 - 0.35}
         y2={y}
         stroke={IVORY}
-        strokeWidth="1"
+        strokeWidth={gapH}
         strokeLinecap="round"
       />
       <line
-        x1={x - 0.6}
+        x1={shineX}
         y1={y - h / 2 + 2}
-        x2={x - 0.6}
-        y2={y - 1.9}
+        x2={shineX}
+        y2={y - jointH / 2 - 0.75}
         stroke="#ffffff"
-        strokeWidth="0.7"
+        strokeWidth={slim ? 0.55 : 0.7}
         strokeLinecap="round"
         opacity="0.45"
       />
       <line
-        x1={x - 0.6}
-        y1={y + 1.9}
-        x2={x - 0.6}
+        x1={shineX}
+        y1={y + jointH / 2 + 0.75}
+        x2={shineX}
         y2={y + h / 2 - 2}
         stroke="#ffffff"
-        strokeWidth="0.7"
+        strokeWidth={slim ? 0.55 : 0.7}
         strokeLinecap="round"
         opacity="0.45"
       />
@@ -319,14 +326,14 @@ function SouSvg({ rank }: { rank: number }) {
       )}
       {rank === 8 && (
         <>
-          <SouStick x={8} y={13.5} h={13} color={PIN_GREEN} />
-          <SouStick x={14} y={15} h={12.5} color={PIN_GREEN} rotate={-26} />
-          <SouStick x={22} y={15} h={12.5} color={PIN_GREEN} rotate={26} />
-          <SouStick x={28} y={13.5} h={13} color={PIN_GREEN} />
-          <SouStick x={8} y={34.5} h={13} color={PIN_GREEN} />
-          <SouStick x={14} y={33} h={12.5} color={PIN_GREEN} rotate={26} />
-          <SouStick x={22} y={33} h={12.5} color={PIN_GREEN} rotate={-26} />
-          <SouStick x={28} y={34.5} h={13} color={PIN_GREEN} />
+          <SouStick x={6.2} y={13.7} h={15} w={3.2} color={PIN_GREEN} />
+          <SouStick x={13.05} y={13.7} h={16.4} w={3.2} color={PIN_GREEN} rotate={-26.6} />
+          <SouStick x={22.95} y={13.7} h={16.4} w={3.2} color={PIN_GREEN} rotate={26.6} />
+          <SouStick x={29.8} y={13.7} h={15} w={3.2} color={PIN_GREEN} />
+          <SouStick x={6.2} y={34.3} h={15} w={3.2} color={PIN_GREEN} />
+          <SouStick x={13.05} y={34.3} h={16.4} w={3.2} color={PIN_GREEN} rotate={26.6} />
+          <SouStick x={22.95} y={34.3} h={16.4} w={3.2} color={PIN_GREEN} rotate={-26.6} />
+          <SouStick x={29.8} y={34.3} h={15} w={3.2} color={PIN_GREEN} />
         </>
       )}
       {rank === 9 && (

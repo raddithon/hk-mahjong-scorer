@@ -65,6 +65,45 @@ const FLOWER_CHIP_IDS = new Set([
   'eight_flowers',
 ]);
 
+const QUICK_CHIPS: readonly QuickChip[] = [
+  { id: 'ping_hu', zh: '平糊', en: 'All Seq', faan: 1, maxCount: 1, group: 'basic' },
+  { id: 'men_qing', zh: '門前清', en: 'Concealed', faan: 1, maxCount: 1, group: 'basic' },
+  { id: 'self_draw', zh: '自摸', en: 'Self-Draw', faan: 1, maxCount: 1, group: 'basic' },
+  { id: 'round_wind', zh: '圈風', en: 'Round Wind', faan: 1, maxCount: 1, group: 'basic' },
+  { id: 'seat_wind', zh: '門風', en: 'Seat Wind', faan: 1, maxCount: 1, group: 'basic' },
+  { id: 'dragon', zh: '三元牌', en: 'Dragon', faan: 1, maxCount: 3, group: 'basic' },
+  { id: 'no_flower', zh: '無花', en: 'No Flower', faan: 1, maxCount: 1, group: 'basic' },
+  { id: 'seat_flower', zh: '正花', en: 'Seat Flower', faan: 1, maxCount: 2, group: 'basic' },
+  { id: 'flower_set', zh: '一台花', en: 'Flower Set', faan: 2, maxCount: 2, group: 'basic' },
+  { id: 'flower_hand', zh: '花糊 (7花)', en: 'Flower Hand (7)', faan: 3, maxCount: 1, group: 'basic' },
+  { id: 'kong_draw', zh: '槓上開花', en: 'Kong Bloom', faan: 1, maxCount: 1, group: 'basic' },
+  { id: 'last_tile', zh: '海底撈月', en: 'Last Tile', faan: 1, maxCount: 1, group: 'basic' },
+  { id: 'robbing_kong', zh: '搶槓', en: 'Rob Kong', faan: 1, maxCount: 1, group: 'basic' },
+  { id: 'all_pungs', zh: '對對糊', en: 'All Pungs', faan: 3, maxCount: 1, group: 'pattern' },
+  { id: 'half_flush', zh: '混一色', en: 'Half Flush', faan: 3, maxCount: 1, group: 'pattern' },
+  { id: 'mixed_term', zh: '混幺九(+1)', en: 'Mix Term(+1)', faan: 1, maxCount: 1, group: 'pattern' },
+  { id: 'small_dragons', zh: '小三元', en: 'Sm Dragons', faan: 5, maxCount: 1, group: 'pattern' },
+  { id: 'small_winds', zh: '小四喜', en: 'Sm Winds', faan: 6, maxCount: 1, group: 'pattern' },
+  { id: 'full_flush', zh: '清一色', en: 'Full Flush', faan: 7, maxCount: 1, group: 'pattern' },
+  { id: 'big_dragons', zh: '大三元', en: 'Big Dragons', faan: 8, maxCount: 1, group: 'pattern' },
+  { id: 'eight_flowers', zh: '八仙過海', en: '8 Flowers', faan: 8, maxCount: 1, group: 'limit' },
+  { id: 'kan_kan_hu', zh: '坎坎糊', en: 'KanKanHu', faan: 8, maxCount: 1, group: 'limit' },
+  { id: 'all_honors', zh: '字一色', en: 'All Honors', faan: 10, maxCount: 1, group: 'limit' },
+  { id: 'all_terminals', zh: '清么九', en: 'All Terms', faan: 10, maxCount: 1, group: 'limit' },
+  { id: 'nine_gates', zh: '九子連環', en: 'Nine Gates', faan: 10, maxCount: 1, group: 'limit' },
+  { id: 'big_winds', zh: '大四喜', en: 'Big Winds', faan: 13, maxCount: 1, group: 'limit' },
+  { id: 'orphans', zh: '十三幺', en: '13 Orphans', faan: 13, maxCount: 1, group: 'limit' },
+  { id: 'four_kongs', zh: '十八羅漢', en: '4 Kongs', faan: 13, maxCount: 1, group: 'limit' },
+  { id: 'heaven_earth', zh: '天/地糊', en: 'Heaven/Earth', faan: 13, maxCount: 1, group: 'limit' },
+];
+
+const MELD_LABEL: Record<HkMeldType, { zh: string; en: string }> = {
+  chi: { zh: '上', en: 'Chi' },
+  pon: { zh: '碰', en: 'Pon' },
+  open_kong: { zh: '明槓', en: 'O.Kong' },
+  closed_kong: { zh: '暗槓', en: 'C.Kong' },
+};
+
 const STRICT_STANDALONE_IDS = new Set([
   "flower_hand",
   "eight_flowers",

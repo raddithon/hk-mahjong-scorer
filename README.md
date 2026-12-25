@@ -16,6 +16,7 @@ A mobile-friendly, bilingual (**繁體中文 / English**) Hong Kong Mahjong scor
 - **Live scoreboard & round recording (`/match`)**
   - 4-seat scoreboard with live balances, wind/dealer badges, streak count, and expandable payout table
   - Record **Discard**, **Self-Draw**, **Bao Self-Draw**, **Multi-Win** (Double/Triple Win), **Draw**, **False Win** penalties, and **manual zero-sum** entries
+  - **Direct total faan input:** `−` / numeric keypad input / `+` alongside quick preset buttons in both single-winner and Multi-Win modes, with automatic `maxFaan` payout capping (preserving raw faan notes), `minFaan` validation, and live mode-aware payout previews
   - Edit, delete (with inline confirmation), or undo the last round with automatic recalculation of round numbers, winds, dealers, and streaks
 
 - **Built-in Hong Kong Mahjong faan calculator (`HkFaanCalcModal`)**
@@ -23,6 +24,7 @@ A mobile-friendly, bilingual (**繁體中文 / English**) Hong Kong Mahjong scor
   - **Quick Picker (`速選番種`):** fast chip-based scoring with mutual-exclusion conflict rules and HK terminology (e.g., `九子連環`, `混幺九` paired with `對對糊`)
   - **Configurable house rules (`計法`):** toggle `門前清`, `有花` / `無花`, `平糊`, stacking rules, and 0-flower bonus — saved locally in `localStorage`
   - Live faan total (with cap indicator), pattern breakdown, and discard / self-draw payout preview
+  - **One-tap handoff to Record Round:** from standalone mode, tap **代入記錄此局** (`Record Round`) once a hand meets `minFaan` to open Record Round pre-filled with the calculated faan (including raw capped total), pattern breakdown note, and win type (`自摸` / `出銃`), or launch inline for any winner inside Record Round
 
 - **Debt settlement (`/summary`)**
   - Automatically computes simplified, minimum-transfer payouts from final balances

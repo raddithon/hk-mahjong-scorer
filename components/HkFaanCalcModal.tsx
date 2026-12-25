@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from 'react';
 import { useLang } from './LangProvider';
+import { MahjongTile } from './MahjongTile';
 import {
   formatMoney,
   getDiscardPayout,
@@ -24,9 +25,7 @@ import {
   HONOR_TILES,
   sortNormalTiles,
   SUIT_GROUPS,
-  TILE_META,
   type FlowerTileId,
-  type HkTileId,
   type NormalTileId,
 } from '@/lib/hkTiles';
 
@@ -66,6 +65,7 @@ const QUICK_CHIPS: readonly QuickChip[] = [
   { id: 'no_flower', zh: '無花', en: 'No Flower', faan: 1, maxCount: 1, group: 'basic' },
   { id: 'seat_flower', zh: '正花', en: 'Seat Flower', faan: 1, maxCount: 2, group: 'basic' },
   { id: 'flower_set', zh: '一台花', en: 'Flower Set', faan: 2, maxCount: 2, group: 'basic' },
+  { id: 'flower_hand', zh: '花糊 (7花)', en: 'Flower Hand (7)', faan: 3, maxCount: 1, group: 'basic' },
   { id: 'kong_draw', zh: '槓上開花', en: 'Kong Bloom', faan: 1, maxCount: 1, group: 'basic' },
   { id: 'flower_draw', zh: '花上食糊', en: 'Flower Bloom', faan: 1, maxCount: 1, group: 'basic' },
   { id: 'last_tile', zh: '海底撈月', en: 'Last Tile', faan: 1, maxCount: 1, group: 'basic' },
@@ -94,48 +94,6 @@ const MELD_LABEL: Record<HkMeldType, { zh: string; en: string }> = {
   open_kong: { zh: '明槓', en: 'O.Kong' },
   closed_kong: { zh: '暗槓', en: 'C.Kong' },
 };
-
-function TileFace({
-  tileId,
-  size = 'md',
-}: {
-  tileId: HkTileId;
-  size?: 'sm' | 'md';
-}) {
-  const meta = TILE_META[tileId];
-  const isWhite = tileId === 'z7';
-  const boxCls =
-    size === 'sm'
-      ? 'h-9 w-7 rounded border-b-2 text-xs'
-      : 'h-11 w-[34px] rounded-md border-b-[3px] text-sm';
-
-  return (
-    <span
-      className={`inline-flex flex-col items-center justify-center border border-stone-300 border-b-stone-400 bg-amber-50 font-black leading-none shadow-sm ${boxCls} ${meta.textClass}`}
-    >
-      {isWhite ? (
-        <span className="flex h-5/6 w-4/5 items-center justify-center rounded-sm border-2 border-sky-700/80 text-[10px] font-bold">
-          白
-        </span>
-      ) : (
-        <>
-          <span>{meta.topText}</span>
-          {meta.bottomText && (
-            <span
-              className={
-                size === 'sm'
-                  ? 'mt-0.5 text-[9px] font-extrabold opacity-85'
-                  : 'mt-0.5 text-[10px] font-extrabold opacity-85'
-              }
-            >
-              {meta.bottomText}
-            </span>
-          )}
-        </>
-      )}
-    </span>
-  );
-}
 
 export function HkFaanCalcModal({
   config,
@@ -506,7 +464,7 @@ export function HkFaanCalcModal({
                       }
                       className="accent-amber-400"
                     />
-                    {isZh ? '計花牌（無/正/一台花）' : 'Count flowers'}
+                    {isZh ? '計花牌（含花糊）' : 'Count flowers (+7F)'}
                   </label>
                   <label className="inline-flex cursor-pointer items-center gap-1.5">
                     <input
@@ -548,25 +506,25 @@ export function HkFaanCalcModal({
                 </div>
               )}
 
-              {/* Selected Hand Display */}
-              <div className="space-y-2 rounded-2xl border border-emerald-800 bg-emerald-900/50 p-3">
+              {/* Selected Hand Rack */}
+              <div className="space-y-2 rounded-2xl border border-emerald-700/80 bg-emerald-900/55 p-3 shadow-inner">
                 <div className="flex items-center justify-between text-[11px]">
                   <span className="font-semibold text-emerald-200">
                     {isZh
                       ? `手牌 ${handTiles.length} / ${expectedHandCount}（點牌移除）`
                       : `Hand ${handTiles.length} / ${expectedHandCount} (tap to remove)`}
                   </span>
-                  <span className="text-emerald-300/75 tabular-nums">
+                  <span className="text-emerald-300/80 tabular-nums">
                     {isZh ? `副露 ${melds.length}/4` : `Melds ${melds.length}/4`}
                     {flowers.length > 0 ? ` · ${isZh ? '花' : 'F'} ${flowers.length}` : ''}
                   </span>
                 </div>
 
                 {handTiles.length === 0 && melds.length === 0 && flowers.length === 0 ? (
-                  <p className="py-3 text-center text-xs text-emerald-300/55">
+                  <p className="py-3 text-center text-xs text-emerald-300/60">
                     {isZh
-                      ? '請於下方點選 14 張食糊牌（或先加入副露再補手牌）'
-                      : 'Tap tiles below to build a 14-tile winning hand'}
+                      ? '點選 14 張食糊牌，或於「花」選 7 隻直接計花糊'
+                      : 'Tap 14 winning tiles, or 7 flowers for Flower Hand (3F)'}
                   </p>
                 ) : (
                   <>
@@ -577,10 +535,10 @@ export function HkFaanCalcModal({
                             key={`${tile}-${idx}`}
                             type="button"
                             onClick={() => handleRemoveHandTile(idx)}
-                            className="active:scale-90"
+                            className="transition active:scale-90"
                             title={isZh ? '點擊移除' : 'Tap to remove'}
                           >
-                            <TileFace tileId={tile} size="sm" />
+                            <MahjongTile tileId={tile} size="sm" />
                           </button>
                         ))}
                       </div>
@@ -593,7 +551,7 @@ export function HkFaanCalcModal({
                             key={meld.id}
                             type="button"
                             onClick={() => handleRemoveMeld(meld.id)}
-                            className={`flex items-center gap-0.5 rounded-lg border px-1.5 py-1 active:scale-95 ${
+                            className={`flex items-center gap-0.5 rounded-lg border px-1.5 py-1 transition active:scale-95 ${
                               meld.type === 'closed_kong'
                                 ? 'border-amber-400/50 bg-amber-950/40'
                                 : 'border-emerald-700 bg-emerald-950/70'
@@ -605,7 +563,15 @@ export function HkFaanCalcModal({
                                 : MELD_LABEL[meld.type].en}
                             </span>
                             {meld.tiles.map((tId, ti) => (
-                              <TileFace key={ti} tileId={tId} size="sm" />
+                              <MahjongTile
+                                key={ti}
+                                tileId={tId}
+                                size="sm"
+                                faceDown={
+                                  meld.type === 'closed_kong' &&
+                                  (ti === 0 || ti === 3)
+                                }
+                              />
                             ))}
                           </button>
                         ))}
@@ -619,9 +585,9 @@ export function HkFaanCalcModal({
                             key={f}
                             type="button"
                             onClick={() => handleToggleFlower(f)}
-                            className="active:scale-90"
+                            className="transition active:scale-90"
                           >
-                            <TileFace tileId={f} size="sm" />
+                            <MahjongTile tileId={f} size="sm" />
                           </button>
                         ))}
                       </div>
@@ -668,11 +634,13 @@ export function HkFaanCalcModal({
 
               {/* Tile Palette */}
               {brush === 'flower' ? (
-                <div className="space-y-1.5 rounded-xl border border-emerald-800 bg-emerald-900/40 p-2.5">
-                  <p className="text-[10px] font-semibold text-emerald-300">
-                    {isZh ? '花牌（點擊開關）' : 'Flowers (tap to toggle)'}
+                <div className="space-y-2 rounded-xl border border-emerald-800 bg-emerald-900/45 p-3">
+                  <p className="text-[10px] font-semibold text-emerald-200">
+                    {isZh
+                      ? '花牌（集齊 7 隻即成花糊 3 番，8 隻為八仙過海 8 番）'
+                      : 'Flowers (7 = Flower Hand 3F · 8 = All 8 Flowers 8F)'}
                   </p>
-                  <div className="flex flex-wrap gap-1.5">
+                  <div className="grid grid-cols-4 gap-2 justify-items-center">
                     {FLOWER_TILES.map((f) => {
                       const active = flowers.includes(f);
                       return (
@@ -680,20 +648,20 @@ export function HkFaanCalcModal({
                           key={f}
                           type="button"
                           onClick={() => handleToggleFlower(f)}
-                          className={`rounded-lg p-0.5 transition active:scale-90 ${
+                          className={`rounded-lg p-1 transition active:scale-90 ${
                             active
-                              ? 'ring-2 ring-amber-400'
-                              : 'opacity-65 hover:opacity-100'
+                              ? 'bg-amber-400/20 ring-2 ring-amber-400'
+                              : 'opacity-70 hover:opacity-100'
                           }`}
                         >
-                          <TileFace tileId={f} />
+                          <MahjongTile tileId={f} size="md" />
                         </button>
                       );
                     })}
                   </div>
                 </div>
               ) : (
-                <div className="space-y-2 rounded-xl border border-emerald-800 bg-emerald-900/40 p-2.5">
+                <div className="space-y-2.5 rounded-xl border border-emerald-800 bg-emerald-900/45 p-2.5">
                   {SUIT_GROUPS.map((grp) => (
                     <div key={grp.suit} className="space-y-1">
                       <p className="text-[10px] font-semibold text-emerald-300/85">
@@ -715,11 +683,11 @@ export function HkFaanCalcModal({
                               type="button"
                               disabled={disabled}
                               onClick={() => handleTapNormalTile(tile)}
-                              className="relative flex justify-center transition active:scale-90 disabled:opacity-25"
+                              className="relative flex w-full justify-center transition active:scale-90 disabled:opacity-25"
                             >
-                              <TileFace tileId={tile} size="sm" />
+                              <MahjongTile tileId={tile} size="palette" />
                               {count > 0 && (
-                                <span className="absolute -top-1 -right-0.5 rounded-full bg-emerald-950 px-1 text-[8px] font-bold text-amber-300 ring-1 ring-amber-400/60">
+                                <span className="absolute -top-1 -right-0.5 rounded-full bg-emerald-950 px-1 text-[8px] font-bold text-amber-300 ring-1 ring-amber-400/70">
                                   {count}
                                 </span>
                               )}
@@ -734,7 +702,7 @@ export function HkFaanCalcModal({
                     <p className="text-[10px] font-semibold text-emerald-300/85">
                       {isZh ? '番子' : 'Honors'}
                     </p>
-                    <div className="grid grid-cols-7 gap-1">
+                    <div className="grid grid-cols-7 gap-1.5">
                       {HONOR_TILES.map((tile) => {
                         const count = usedCounts[tile] ?? 0;
                         const disabled =
@@ -749,11 +717,11 @@ export function HkFaanCalcModal({
                             type="button"
                             disabled={disabled}
                             onClick={() => handleTapNormalTile(tile)}
-                            className="relative flex justify-center transition active:scale-90 disabled:opacity-25"
+                            className="relative flex w-full justify-center transition active:scale-90 disabled:opacity-25"
                           >
-                            <TileFace tileId={tile} size="sm" />
+                            <MahjongTile tileId={tile} size="palette" />
                             {count > 0 && (
-                              <span className="absolute -top-1 -right-0.5 rounded-full bg-emerald-950 px-1 text-[8px] font-bold text-amber-300 ring-1 ring-amber-400/60">
+                              <span className="absolute -top-1 -right-0.5 rounded-full bg-emerald-950 px-1 text-[8px] font-bold text-amber-300 ring-1 ring-amber-400/70">
                                 {count}
                               </span>
                             )}
@@ -925,8 +893,8 @@ export function HkFaanCalcModal({
                     ? '有牌超過 4 隻，請檢查'
                     : 'A tile exceeds 4 copies'
                   : isZh
-                  ? '未組成有效食糊牌型（需 4 組搭子 + 1 對眼，或十三幺）'
-                  : 'Not a valid winning hand (4 melds + 1 pair, or 13 Orphans)'}
+                  ? '未組成有效食糊牌型（需 4 組搭子 + 1 對眼、十三幺，或 7 隻花糊）'
+                  : 'Not a valid winning hand (4 melds + pair, 13 Orphans, or 7 flowers)'}
               </p>
             ) : activeRaw === 0 ? (
               <p className="text-xs font-semibold text-amber-200">

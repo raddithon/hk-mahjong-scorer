@@ -58,6 +58,8 @@ export interface HkAnalysisResult {
   breakdownEn: string;
 }
 
+const FLOWER_HAND_FAAN = 3;
+
 export const DEFAULT_HK_WIN_FLAGS: HkWinFlags = {
   selfDraw: false,
   lastTile: false,
@@ -210,15 +212,24 @@ function getFlowerItems(
   if (unique.size === 0) {
     return [{ id: 'no_flower', nameZh: '無花', nameEn: 'No Flowers', faan: 1 }];
   }
-
-  const hasAllSeasons = SEASON_TILES.every((f) => unique.has(f));
-  const hasAllPlants = PLANT_TILES.every((f) => unique.has(f));
-  if (hasAllSeasons && hasAllPlants) {
+  if (unique.size === 8) {
     return [
       { id: 'eight_flowers', nameZh: '八仙過海', nameEn: 'All 8 Flowers', faan: 8 },
     ];
   }
+  if (unique.size === 7) {
+    return [
+      {
+        id: 'flower_hand',
+        nameZh: '花糊(7花)',
+        nameEn: 'Flower Hand (7)',
+        faan: FLOWER_HAND_FAAN,
+      },
+    ];
+  }
 
+  const hasAllSeasons = SEASON_TILES.every((f) => unique.has(f));
+  const hasAllPlants = PLANT_TILES.every((f) => unique.has(f));
   const items: HkFaanItem[] = [];
   const seatNum = WIND_TO_FLOWER_NUM[seatWind];
 
@@ -502,37 +513,6 @@ export function analyzeHkHand(params: {
   const expectedHandCount = (4 - melds.length) * 3 + 2;
   const actualHandCount = handTiles.length;
 
-  if (actualHandCount < expectedHandCount) {
-    return {
-      valid: false,
-      reason: 'incomplete',
-      expectedHandCount,
-      actualHandCount,
-      items: [],
-      rawFaan: 0,
-      effectiveFaan: 0,
-      isLimit: false,
-      meetsMin: false,
-      breakdownZh: '',
-      breakdownEn: '',
-    };
-  }
-  if (actualHandCount > expectedHandCount) {
-    return {
-      valid: false,
-      reason: 'too_many',
-      expectedHandCount,
-      actualHandCount,
-      items: [],
-      rawFaan: 0,
-      effectiveFaan: 0,
-      isLimit: false,
-      meetsMin: false,
-      breakdownZh: '',
-      breakdownEn: '',
-    };
-  }
-
   const totalCounts = new Array<number>(34).fill(0);
   const handCounts = new Array<number>(34).fill(0);
   for (const t of handTiles) {
@@ -561,11 +541,72 @@ export function analyzeHkHand(params: {
     };
   }
 
+  const uniqueFlowers = new Set<FlowerTileId>(flowers);
+  const flowerInstantWin: HkAnalysisResult | null =
+    options.countFlowers && uniqueFlowers.size === 8
+      ? evaluateCandidate(
+          [{ id: 'eight_flowers', nameZh: '八仙過海', nameEn: 'All 8 Flowers', faan: 8 }],
+          minFaan,
+          maxFaan,
+          expectedHandCount,
+          actualHandCount
+        )
+      : options.countFlowers && uniqueFlowers.size === 7
+      ? evaluateCandidate(
+          [
+            {
+              id: 'flower_hand',
+              nameZh: '花糊(7花)',
+              nameEn: 'Flower Hand (7)',
+              faan: FLOWER_HAND_FAAN,
+            },
+          ],
+          minFaan,
+          maxFaan,
+          expectedHandCount,
+          actualHandCount
+        )
+      : null;
+
+  if (actualHandCount < expectedHandCount) {
+    if (flowerInstantWin) return flowerInstantWin;
+    return {
+      valid: false,
+      reason: 'incomplete',
+      expectedHandCount,
+      actualHandCount,
+      items: [],
+      rawFaan: 0,
+      effectiveFaan: 0,
+      isLimit: false,
+      meetsMin: false,
+      breakdownZh: '',
+      breakdownEn: '',
+    };
+  }
+  if (actualHandCount > expectedHandCount) {
+    if (flowerInstantWin) return flowerInstantWin;
+    return {
+      valid: false,
+      reason: 'too_many',
+      expectedHandCount,
+      actualHandCount,
+      items: [],
+      rawFaan: 0,
+      effectiveFaan: 0,
+      isLimit: false,
+      meetsMin: false,
+      breakdownZh: '',
+      breakdownEn: '',
+    };
+  }
+
   const orphansWin = isThirteenOrphans(handCounts, melds.length);
   const nineGatesWin = isNineGates(handCounts, melds.length);
   const decomps = findStandardDecompositions(handCounts, 4 - melds.length);
 
   if (!orphansWin && !nineGatesWin && decomps.length === 0) {
+    if (flowerInstantWin) return flowerInstantWin;
     return {
       valid: false,
       reason: 'no_win',
@@ -594,6 +635,9 @@ export function analyzeHkHand(params: {
   }
 
   const candidates: HkAnalysisResult[] = [];
+  if (flowerInstantWin) {
+    candidates.push(flowerInstantWin);
+  }
 
   if (orphansWin) {
     candidates.push(

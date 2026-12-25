@@ -486,9 +486,9 @@ export function HkFaanCalcModal({
           </button>
         </div>
 
-        {/* Always-Visible House Rules Bar (Saved to localStorage) */}
+        {/* Simplified House Rules Bar (Saved to localStorage) */}
         <div className="border-b border-emerald-800/70 bg-emerald-950/90 px-4 py-2">
-          <div className="flex flex-wrap items-center justify-between gap-1.5">
+          <div className="flex items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
               <span className="font-semibold text-emerald-300/70">
                 {isZh ? '計法' : 'Rules'}
@@ -507,28 +507,29 @@ export function HkFaanCalcModal({
               </button>
               <button
                 type="button"
-                aria-pressed={options.countFlowers}
                 onClick={() => handleToggleRule('countFlowers')}
+                title={
+                  options.countFlowers
+                    ? isZh
+                      ? '目前有花，點選切換為無花'
+                      : 'Flowers on — tap to switch to no flowers'
+                    : isZh
+                    ? '目前無花，點選切換為有花'
+                    : 'No flowers — tap to switch to flowers on'
+                }
                 className={`rounded-full border px-2.5 py-0.5 font-bold transition active:scale-95 ${
                   options.countFlowers
                     ? 'border-amber-300/80 bg-amber-400/20 text-amber-200'
-                    : 'border-emerald-800 bg-emerald-900/40 text-emerald-400/60 line-through'
+                    : 'border-emerald-700 bg-emerald-900/60 text-emerald-300/80'
                 }`}
               >
-                {isZh ? '玩花牌' : 'Flowers'}
-              </button>
-              <button
-                type="button"
-                disabled={!options.countFlowers}
-                aria-pressed={options.countFlowers && options.countNoFlower}
-                onClick={() => handleToggleRule('countNoFlower')}
-                className={`rounded-full border px-2.5 py-0.5 font-bold transition active:scale-95 disabled:cursor-not-allowed disabled:opacity-40 ${
-                  options.countFlowers && options.countNoFlower
-                    ? 'border-amber-300/80 bg-amber-400/20 text-amber-200'
-                    : 'border-emerald-800 bg-emerald-900/40 text-emerald-400/60 line-through'
-                }`}
-              >
-                {isZh ? '無花(+1)' : '0-Flw (+1F)'}
+                {options.countFlowers
+                  ? isZh
+                    ? '有花'
+                    : 'Flowers'
+                  : isZh
+                  ? '無花'
+                  : 'No Flowers'}
               </button>
             </div>
             <button
@@ -566,6 +567,18 @@ export function HkFaanCalcModal({
                   className="accent-amber-400 disabled:opacity-40"
                 />
                 {isZh ? '門清與自摸疊計' : 'Stack Concealed+SD'}
+              </label>
+              <label className="col-span-2 inline-flex cursor-pointer items-center gap-1.5">
+                <input
+                  type="checkbox"
+                  disabled={!options.countFlowers}
+                  checked={options.countFlowers && options.countNoFlower}
+                  onChange={() => handleToggleRule('countNoFlower')}
+                  className="accent-amber-400 disabled:opacity-40"
+                />
+                {isZh
+                  ? '有花時 0 花計無花 (+1番)'
+                  : '0 flowers scores +1F when playing flowers'}
               </label>
             </div>
           )}
@@ -642,8 +655,8 @@ export function HkFaanCalcModal({
                         ? '點選 14 張食糊牌，或於「花」選 7 隻直接計花糊'
                         : 'Tap 14 winning tiles, or 7 flowers for Flower Hand (3F)'
                       : isZh
-                      ? '請於下方點選 14 張食糊牌（已關閉花牌）'
-                      : 'Tap 14 winning tiles below (flowers disabled)'}
+                      ? '請於下方點選 14 張食糊牌（無花模式）'
+                      : 'Tap 14 winning tiles below (no-flower mode)'}
                   </p>
                 ) : (
                   <>

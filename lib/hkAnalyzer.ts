@@ -32,6 +32,7 @@ export interface HkWinFlags {
 
 export interface HkRuleOptions {
   countFlowers: boolean;
+  countNoFlower: boolean;
   countPingHu: boolean;
   countMenQing: boolean;
   menQingWithSelfDraw: boolean;
@@ -59,6 +60,7 @@ export interface HkAnalysisResult {
 }
 
 const FLOWER_HAND_FAAN = 3;
+export const HK_RULE_OPTIONS_STORAGE_KEY = 'hk-mahjong-scorer:calc-rules:v1';
 
 export const DEFAULT_HK_WIN_FLAGS: HkWinFlags = {
   selfDraw: false,
@@ -72,10 +74,106 @@ export const DEFAULT_HK_WIN_FLAGS: HkWinFlags = {
 
 export const DEFAULT_HK_RULE_OPTIONS: HkRuleOptions = {
   countFlowers: true,
+  countNoFlower: true,
   countPingHu: true,
   countMenQing: true,
   menQingWithSelfDraw: true,
 };
+
+type Listener = () => void;
+const ruleListeners = new Set<Listener>();
+let cachedRawRules: string | null = null;
+let cachedParsedRules: HkRuleOptions = DEFAULT_HK_RULE_OPTIONS;
+let memoryFallbackRaw: string | null = null;
+
+function emitRuleChange(): void {
+  for (const listener of ruleListeners) {
+    listener();
+  }
+}
+
+export function subscribeHkRuleOptions(listener: Listener): () => void {
+  ruleListeners.add(listener);
+  if (typeof window === 'undefined') {
+    return () => {
+      ruleListeners.delete(listener);
+    };
+  }
+  const onStorage = (event: StorageEvent) => {
+    if (event.key === HK_RULE_OPTIONS_STORAGE_KEY || event.key === null) {
+      listener();
+    }
+  };
+  window.addEventListener('storage', onStorage);
+  return () => {
+    ruleListeners.delete(listener);
+    window.removeEventListener('storage', onStorage);
+  };
+}
+
+export function getHkRuleOptionsSnapshot(): string | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    return window.localStorage.getItem(HK_RULE_OPTIONS_STORAGE_KEY);
+  } catch {
+    return memoryFallbackRaw;
+  }
+}
+
+export function parseHkRuleOptions(raw: string | null): HkRuleOptions {
+  if (raw === cachedRawRules) return cachedParsedRules;
+  cachedRawRules = raw;
+  if (!raw) {
+    cachedParsedRules = DEFAULT_HK_RULE_OPTIONS;
+    return cachedParsedRules;
+  }
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') {
+      cachedParsedRules = DEFAULT_HK_RULE_OPTIONS;
+      return cachedParsedRules;
+    }
+    const rec = parsed as Record<string, unknown>;
+    cachedParsedRules = {
+      countFlowers:
+        typeof rec.countFlowers === 'boolean'
+          ? rec.countFlowers
+          : DEFAULT_HK_RULE_OPTIONS.countFlowers,
+      countNoFlower:
+        typeof rec.countNoFlower === 'boolean'
+          ? rec.countNoFlower
+          : DEFAULT_HK_RULE_OPTIONS.countNoFlower,
+      countPingHu:
+        typeof rec.countPingHu === 'boolean'
+          ? rec.countPingHu
+          : DEFAULT_HK_RULE_OPTIONS.countPingHu,
+      countMenQing:
+        typeof rec.countMenQing === 'boolean'
+          ? rec.countMenQing
+          : DEFAULT_HK_RULE_OPTIONS.countMenQing,
+      menQingWithSelfDraw:
+        typeof rec.menQingWithSelfDraw === 'boolean'
+          ? rec.menQingWithSelfDraw
+          : DEFAULT_HK_RULE_OPTIONS.menQingWithSelfDraw,
+    };
+  } catch {
+    cachedParsedRules = DEFAULT_HK_RULE_OPTIONS;
+  }
+  return cachedParsedRules;
+}
+
+export function saveHkRuleOptions(next: HkRuleOptions): void {
+  const serialized = JSON.stringify(next);
+  memoryFallbackRaw = serialized;
+  if (typeof window !== 'undefined') {
+    try {
+      window.localStorage.setItem(HK_RULE_OPTIONS_STORAGE_KEY, serialized);
+    } catch {
+      // Storage unavailable; keep in-memory fallback.
+    }
+  }
+  emitRuleChange();
+}
 
 interface DecompMeld {
   type: 'chi' | 'pon';
@@ -205,12 +303,15 @@ function isNineGates(handCounts: number[], meldCount: number): boolean {
 function getFlowerItems(
   flowers: FlowerTileId[],
   seatWind: Wind,
-  countFlowers: boolean
+  countFlowers: boolean,
+  countNoFlower: boolean
 ): HkFaanItem[] {
   if (!countFlowers) return [];
   const unique = new Set<FlowerTileId>(flowers);
   if (unique.size === 0) {
-    return [{ id: 'no_flower', nameZh: '無花', nameEn: 'No Flowers', faan: 1 }];
+    return countNoFlower
+      ? [{ id: 'no_flower', nameZh: '無花', nameEn: 'No Flowers', faan: 1 }]
+      : [];
   }
   if (unique.size === 8) {
     return [
@@ -280,7 +381,9 @@ function getBonusFlagItems(
   options: HkRuleOptions
 ): HkFaanItem[] {
   const items: HkFaanItem[] = [];
-  const effectiveSelfDraw = flags.selfDraw || flags.kongDraw || flags.flowerDraw;
+  const effectiveFlowerDraw = options.countFlowers && flags.flowerDraw;
+  const effectiveSelfDraw =
+    flags.selfDraw || flags.kongDraw || effectiveFlowerDraw;
 
   if (
     isClosedHand &&
@@ -295,7 +398,7 @@ function getBonusFlagItems(
   if (flags.kongDraw) {
     items.push({ id: 'kong_draw', nameZh: '槓上開花', nameEn: 'Kong Bloom', faan: 1 });
   }
-  if (flags.flowerDraw) {
+  if (effectiveFlowerDraw) {
     items.push({ id: 'flower_draw', nameZh: '花上食糊', nameEn: 'Flower Bloom', faan: 1 });
   }
   if (flags.robbingKong && !effectiveSelfDraw) {
@@ -405,7 +508,9 @@ function scoreDecomposition(params: {
   const isSmallThreeDragons =
     dragonPungs.size === 2 && decomp.pairIdx >= 31 && decomp.pairIdx <= 33;
 
-  const effectiveSelfDraw = flags.selfDraw || flags.kongDraw || flags.flowerDraw;
+  const effectiveFlowerDraw = options.countFlowers && flags.flowerDraw;
+  const effectiveSelfDraw =
+    flags.selfDraw || flags.kongDraw || effectiveFlowerDraw;
   const isKanKanHu =
     allPungs && isClosedHand && (effectiveSelfDraw || flags.allConcealedWait);
 
@@ -479,11 +584,18 @@ function scoreDecomposition(params: {
     items.push(...getBonusFlagItems(flags, isClosedHand, options));
   } else {
     if (flags.kongDraw) items.push({ id: 'kong_draw', nameZh: '槓上開花', nameEn: 'Kong Bloom', faan: 1 });
-    if (flags.flowerDraw) items.push({ id: 'flower_draw', nameZh: '花上食糊', nameEn: 'Flower Bloom', faan: 1 });
+    if (effectiveFlowerDraw) items.push({ id: 'flower_draw', nameZh: '花上食糊', nameEn: 'Flower Bloom', faan: 1 });
     if (flags.lastTile) items.push({ id: 'last_tile', nameZh: '海底撈月', nameEn: 'Last Tile', faan: 1 });
   }
 
-  items.push(...getFlowerItems(flowers, seatWind, options.countFlowers));
+  items.push(
+    ...getFlowerItems(
+      flowers,
+      seatWind,
+      options.countFlowers,
+      options.countNoFlower
+    )
+  );
   return items;
 }
 

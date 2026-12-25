@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useMemo, useState, useSyncExternalStore } from 'react';
 import { useLang } from './LangProvider';
 import { MahjongTile } from './MahjongTile';
 import {
@@ -12,8 +12,11 @@ import {
 } from '@/lib/scoring';
 import {
   analyzeHkHand,
-  DEFAULT_HK_RULE_OPTIONS,
   DEFAULT_HK_WIN_FLAGS,
+  getHkRuleOptionsSnapshot,
+  parseHkRuleOptions,
+  saveHkRuleOptions,
+  subscribeHkRuleOptions,
   type HkMeld,
   type HkMeldType,
   type HkRuleOptions,
@@ -95,6 +98,22 @@ const MELD_LABEL: Record<HkMeldType, { zh: string; en: string }> = {
   closed_kong: { zh: '暗槓', en: 'C.Kong' },
 };
 
+function isQuickChipEnabled(chipId: string, options: HkRuleOptions): boolean {
+  if (chipId === 'men_qing') return options.countMenQing;
+  if (chipId === 'ping_hu') return options.countPingHu;
+  if (chipId === 'no_flower') return options.countFlowers && options.countNoFlower;
+  if (
+    chipId === 'seat_flower' ||
+    chipId === 'flower_set' ||
+    chipId === 'flower_hand' ||
+    chipId === 'eight_flowers' ||
+    chipId === 'flower_draw'
+  ) {
+    return options.countFlowers;
+  }
+  return true;
+}
+
 export function HkFaanCalcModal({
   config,
   initialPrevailingWind,
@@ -106,6 +125,16 @@ export function HkFaanCalcModal({
 }: HkFaanCalcModalProps) {
   const { lang, t } = useLang();
   const isZh = lang === 'zh-HK';
+
+  const rawRuleOptions = useSyncExternalStore(
+    subscribeHkRuleOptions,
+    getHkRuleOptionsSnapshot,
+    () => null
+  );
+  const options = useMemo(
+    () => parseHkRuleOptions(rawRuleOptions),
+    [rawRuleOptions]
+  );
 
   const [mode, setMode] = useState<'tiles' | 'quick'>('tiles');
   const [brush, setBrush] = useState<InputBrush>('hand');
@@ -119,7 +148,6 @@ export function HkFaanCalcModal({
     ...DEFAULT_HK_WIN_FLAGS,
     selfDraw: initialSelfDraw,
   });
-  const [options, setOptions] = useState<HkRuleOptions>(DEFAULT_HK_RULE_OPTIONS);
   const [showOpts, setShowOpts] = useState(false);
 
   const [quickCounts, setQuickCounts] = useState<Record<string, number>>(
@@ -170,10 +198,23 @@ export function HkFaanCalcModal({
     ]
   );
 
+  const quickHasSelfDraw =
+    (quickCounts.self_draw ?? 0) > 0 ||
+    (quickCounts.kong_draw ?? 0) > 0 ||
+    (options.countFlowers && (quickCounts.flower_draw ?? 0) > 0);
+
   const quickSummary = useMemo(() => {
     let raw = 0;
     const names: string[] = [];
     for (const chip of QUICK_CHIPS) {
+      if (!isQuickChipEnabled(chip.id, options)) continue;
+      if (
+        chip.id === 'men_qing' &&
+        !options.menQingWithSelfDraw &&
+        quickHasSelfDraw
+      ) {
+        continue;
+      }
       const cnt = quickCounts[chip.id] ?? 0;
       if (cnt <= 0) continue;
       raw += chip.faan * cnt;
@@ -188,7 +229,7 @@ export function HkFaanCalcModal({
       isLimit: raw >= config.maxFaan,
       breakdown: names.join(isZh ? '、' : ', '),
     };
-  }, [quickCounts, config.minFaan, config.maxFaan, isZh]);
+  }, [quickCounts, options, quickHasSelfDraw, config.minFaan, config.maxFaan, isZh]);
 
   const activeReady =
     mode === 'tiles'
@@ -207,6 +248,15 @@ export function HkFaanCalcModal({
   const discardPayout =
     activeFaan >= config.minFaan ? getDiscardPayout(activeFaan, config) : 0;
   const selfDrawEach = Math.round(discardPayout * 50) / 100;
+
+  function handleToggleRule(key: keyof HkRuleOptions) {
+    const nextValue = !options[key];
+    const next: HkRuleOptions = { ...options, [key]: nextValue };
+    if (key === 'countFlowers' && !nextValue && brush === 'flower') {
+      setBrush('hand');
+    }
+    saveHkRuleOptions(next);
+  }
 
   function canAddTiles(tiles: NormalTileId[]): boolean {
     const needed: Record<string, number> = {};
@@ -291,6 +341,7 @@ export function HkFaanCalcModal({
       | 'flowerDraw'
       | 'allConcealedWait'
   ) {
+    if (key === 'flowerDraw' && !options.countFlowers) return;
     setFlags((prev) => {
       const nextVal = !prev[key];
       const next: HkWinFlags = { ...prev, [key]: nextVal };
@@ -323,6 +374,8 @@ export function HkFaanCalcModal({
       return { ...prev, [chip.id]: next };
     });
   }
+
+  const shownFlowers = options.countFlowers ? flowers : [];
 
   return (
     <div
@@ -392,119 +445,136 @@ export function HkFaanCalcModal({
           </button>
         </div>
 
+        {/* Always-Visible House Rules Bar (Saved to localStorage) */}
+        <div className="border-b border-emerald-800/70 bg-emerald-950/90 px-4 py-2">
+          <div className="flex flex-wrap items-center justify-between gap-1.5">
+            <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+              <span className="font-semibold text-emerald-300/70">
+                {isZh ? '計法' : 'Rules'}
+              </span>
+              <button
+                type="button"
+                aria-pressed={options.countMenQing}
+                onClick={() => handleToggleRule('countMenQing')}
+                className={`rounded-full border px-2.5 py-0.5 font-bold transition active:scale-95 ${
+                  options.countMenQing
+                    ? 'border-amber-300/80 bg-amber-400/20 text-amber-200'
+                    : 'border-emerald-800 bg-emerald-900/40 text-emerald-400/60 line-through'
+                }`}
+              >
+                {isZh ? '門前清' : 'Concealed'}
+              </button>
+              <button
+                type="button"
+                aria-pressed={options.countFlowers}
+                onClick={() => handleToggleRule('countFlowers')}
+                className={`rounded-full border px-2.5 py-0.5 font-bold transition active:scale-95 ${
+                  options.countFlowers
+                    ? 'border-amber-300/80 bg-amber-400/20 text-amber-200'
+                    : 'border-emerald-800 bg-emerald-900/40 text-emerald-400/60 line-through'
+                }`}
+              >
+                {isZh ? '花牌' : 'Flowers'}
+              </button>
+              <button
+                type="button"
+                disabled={!options.countFlowers}
+                aria-pressed={options.countFlowers && options.countNoFlower}
+                onClick={() => handleToggleRule('countNoFlower')}
+                className={`rounded-full border px-2.5 py-0.5 font-bold transition active:scale-95 disabled:cursor-not-allowed disabled:opacity-40 ${
+                  options.countFlowers && options.countNoFlower
+                    ? 'border-amber-300/80 bg-amber-400/20 text-amber-200'
+                    : 'border-emerald-800 bg-emerald-900/40 text-emerald-400/60 line-through'
+                }`}
+              >
+                {isZh ? '無花' : 'No Flower'}
+              </button>
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowOpts((prev) => !prev)}
+              className="shrink-0 text-[11px] font-semibold text-emerald-300 hover:text-amber-200"
+            >
+              {showOpts
+                ? isZh
+                  ? '收起 ▴'
+                  : 'Less ▴'
+                : isZh
+                ? '更多 ▾'
+                : 'More ▾'}
+            </button>
+          </div>
+
+          {showOpts && (
+            <div className="mt-2 grid grid-cols-2 gap-1.5 rounded-xl border border-emerald-800 bg-emerald-900/50 p-2 text-[11px] text-emerald-100">
+              <label className="inline-flex cursor-pointer items-center gap-1.5">
+                <input
+                  type="checkbox"
+                  checked={options.countPingHu}
+                  onChange={() => handleToggleRule('countPingHu')}
+                  className="accent-amber-400"
+                />
+                {isZh ? '計平糊 (+1番)' : 'Count Ping Hu (+1F)'}
+              </label>
+              <label className="inline-flex cursor-pointer items-center gap-1.5">
+                <input
+                  type="checkbox"
+                  disabled={!options.countMenQing}
+                  checked={options.menQingWithSelfDraw}
+                  onChange={() => handleToggleRule('menQingWithSelfDraw')}
+                  className="accent-amber-400 disabled:opacity-40"
+                />
+                {isZh ? '門清與自摸疊計' : 'Stack Concealed+SD'}
+              </label>
+            </div>
+          )}
+        </div>
+
         {/* Scrollable Body */}
         <div className="flex-1 space-y-3.5 overflow-y-auto px-4 py-3.5">
           {mode === 'tiles' ? (
             <>
-              {/* Winds + Rule Options Toggle */}
-              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
-                <div className="flex flex-wrap items-center gap-2">
-                  <div className="flex items-center gap-1 rounded-lg bg-emerald-900/70 p-0.5">
-                    <span className="px-1 font-semibold text-emerald-300">
-                      {isZh ? '圈' : 'R'}
-                    </span>
-                    {WIND_ORDER.map((w) => (
-                      <button
-                        key={w}
-                        type="button"
-                        onClick={() => setPrevailingWind(w)}
-                        className={`rounded px-1.5 py-0.5 font-bold ${
-                          prevailingWind === w
-                            ? 'bg-amber-400 text-emerald-950'
-                            : 'text-emerald-200'
-                        }`}
-                      >
-                        {t.winds[w]}
-                      </button>
-                    ))}
-                  </div>
-                  <div className="flex items-center gap-1 rounded-lg bg-emerald-900/70 p-0.5">
-                    <span className="px-1 font-semibold text-emerald-300">
-                      {isZh ? '門' : 'S'}
-                    </span>
-                    {WIND_ORDER.map((w) => (
-                      <button
-                        key={w}
-                        type="button"
-                        onClick={() => setSeatWind(w)}
-                        className={`rounded px-1.5 py-0.5 font-bold ${
-                          seatWind === w
-                            ? 'bg-amber-400 text-emerald-950'
-                            : 'text-emerald-200'
-                        }`}
-                      >
-                        {t.winds[w]}
-                      </button>
-                    ))}
-                  </div>
+              {/* Winds */}
+              <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                <div className="flex items-center gap-1 rounded-lg bg-emerald-900/70 p-0.5">
+                  <span className="px-1 font-semibold text-emerald-300">
+                    {isZh ? '圈' : 'R'}
+                  </span>
+                  {WIND_ORDER.map((w) => (
+                    <button
+                      key={w}
+                      type="button"
+                      onClick={() => setPrevailingWind(w)}
+                      className={`rounded px-1.5 py-0.5 font-bold ${
+                        prevailingWind === w
+                          ? 'bg-amber-400 text-emerald-950'
+                          : 'text-emerald-200'
+                      }`}
+                    >
+                      {t.winds[w]}
+                    </button>
+                  ))}
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setShowOpts((prev) => !prev)}
-                  className="font-semibold text-amber-300 hover:text-amber-200"
-                >
-                  {showOpts
-                    ? isZh
-                      ? '收起選項 ▴'
-                      : 'Rules ▴'
-                    : isZh
-                    ? '規則選項 ▾'
-                    : 'Rules ▾'}
-                </button>
+                <div className="flex items-center gap-1 rounded-lg bg-emerald-900/70 p-0.5">
+                  <span className="px-1 font-semibold text-emerald-300">
+                    {isZh ? '門' : 'S'}
+                  </span>
+                  {WIND_ORDER.map((w) => (
+                    <button
+                      key={w}
+                      type="button"
+                      onClick={() => setSeatWind(w)}
+                      className={`rounded px-1.5 py-0.5 font-bold ${
+                        seatWind === w
+                          ? 'bg-amber-400 text-emerald-950'
+                          : 'text-emerald-200'
+                      }`}
+                    >
+                      {t.winds[w]}
+                    </button>
+                  ))}
+                </div>
               </div>
-
-              {showOpts && (
-                <div className="grid grid-cols-2 gap-1.5 rounded-xl border border-emerald-800 bg-emerald-900/50 p-2.5 text-[11px] text-emerald-100">
-                  <label className="inline-flex cursor-pointer items-center gap-1.5">
-                    <input
-                      type="checkbox"
-                      checked={options.countFlowers}
-                      onChange={(e) =>
-                        setOptions((p) => ({ ...p, countFlowers: e.target.checked }))
-                      }
-                      className="accent-amber-400"
-                    />
-                    {isZh ? '計花牌（含花糊）' : 'Count flowers (+7F)'}
-                  </label>
-                  <label className="inline-flex cursor-pointer items-center gap-1.5">
-                    <input
-                      type="checkbox"
-                      checked={options.countPingHu}
-                      onChange={(e) =>
-                        setOptions((p) => ({ ...p, countPingHu: e.target.checked }))
-                      }
-                      className="accent-amber-400"
-                    />
-                    {isZh ? '計平糊 (+1番)' : 'Count Ping Hu (+1F)'}
-                  </label>
-                  <label className="inline-flex cursor-pointer items-center gap-1.5">
-                    <input
-                      type="checkbox"
-                      checked={options.countMenQing}
-                      onChange={(e) =>
-                        setOptions((p) => ({ ...p, countMenQing: e.target.checked }))
-                      }
-                      className="accent-amber-400"
-                    />
-                    {isZh ? '計門前清 (+1番)' : 'Count Concealed (+1F)'}
-                  </label>
-                  <label className="inline-flex cursor-pointer items-center gap-1.5">
-                    <input
-                      type="checkbox"
-                      disabled={!options.countMenQing}
-                      checked={options.menQingWithSelfDraw}
-                      onChange={(e) =>
-                        setOptions((p) => ({
-                          ...p,
-                          menQingWithSelfDraw: e.target.checked,
-                        }))
-                      }
-                      className="accent-amber-400 disabled:opacity-40"
-                    />
-                    {isZh ? '門清與自摸疊計' : 'Stack Concealed+SD'}
-                  </label>
-                </div>
-              )}
 
               {/* Selected Hand Rack */}
               <div className="space-y-2 rounded-2xl border border-emerald-700/80 bg-emerald-900/55 p-3 shadow-inner">
@@ -516,15 +586,23 @@ export function HkFaanCalcModal({
                   </span>
                   <span className="text-emerald-300/80 tabular-nums">
                     {isZh ? `副露 ${melds.length}/4` : `Melds ${melds.length}/4`}
-                    {flowers.length > 0 ? ` · ${isZh ? '花' : 'F'} ${flowers.length}` : ''}
+                    {shownFlowers.length > 0
+                      ? ` · ${isZh ? '花' : 'F'} ${shownFlowers.length}`
+                      : ''}
                   </span>
                 </div>
 
-                {handTiles.length === 0 && melds.length === 0 && flowers.length === 0 ? (
+                {handTiles.length === 0 &&
+                melds.length === 0 &&
+                shownFlowers.length === 0 ? (
                   <p className="py-3 text-center text-xs text-emerald-300/60">
-                    {isZh
-                      ? '點選 14 張食糊牌，或於「花」選 7 隻直接計花糊'
-                      : 'Tap 14 winning tiles, or 7 flowers for Flower Hand (3F)'}
+                    {options.countFlowers
+                      ? isZh
+                        ? '點選 14 張食糊牌，或於「花」選 7 隻直接計花糊'
+                        : 'Tap 14 winning tiles, or 7 flowers for Flower Hand (3F)'
+                      : isZh
+                      ? '請於下方點選 14 張食糊牌（已關閉花牌）'
+                      : 'Tap 14 winning tiles below (flowers disabled)'}
                   </p>
                 ) : (
                   <>
@@ -578,9 +656,9 @@ export function HkFaanCalcModal({
                       </div>
                     )}
 
-                    {flowers.length > 0 && (
+                    {shownFlowers.length > 0 && (
                       <div className="flex flex-wrap gap-1 pt-1">
-                        {flowers.map((f) => (
+                        {shownFlowers.map((f) => (
                           <button
                             key={f}
                             type="button"
@@ -608,20 +686,24 @@ export function HkFaanCalcModal({
                       ['closed_kong', isZh ? '暗槓' : 'C.K'],
                       ['flower', isZh ? '花' : 'Flw'],
                     ] as const
-                  ).map(([b, label]) => (
-                    <button
-                      key={b}
-                      type="button"
-                      onClick={() => setBrush(b)}
-                      className={`rounded-lg py-1.5 text-[11px] font-bold transition ${
-                        brush === b
-                          ? 'bg-amber-400 text-emerald-950'
-                          : 'border border-emerald-700 bg-emerald-900/60 text-emerald-100'
-                      }`}
-                    >
-                      {label}
-                    </button>
-                  ))}
+                  ).map(([b, label]) => {
+                    const disabled = b === 'flower' && !options.countFlowers;
+                    return (
+                      <button
+                        key={b}
+                        type="button"
+                        disabled={disabled}
+                        onClick={() => setBrush(b)}
+                        className={`rounded-lg py-1.5 text-[11px] font-bold transition disabled:cursor-not-allowed disabled:opacity-30 ${
+                          brush === b && !disabled
+                            ? 'bg-amber-400 text-emerald-950'
+                            : 'border border-emerald-700 bg-emerald-900/60 text-emerald-100'
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    );
+                  })}
                 </div>
                 {brush === 'chi' && (
                   <p className="text-[10px] text-amber-200/80">
@@ -633,14 +715,14 @@ export function HkFaanCalcModal({
               </div>
 
               {/* Tile Palette */}
-              {brush === 'flower' ? (
+              {brush === 'flower' && options.countFlowers ? (
                 <div className="space-y-2 rounded-xl border border-emerald-800 bg-emerald-900/45 p-3">
                   <p className="text-[10px] font-semibold text-emerald-200">
                     {isZh
                       ? '花牌（集齊 7 隻即成花糊 3 番，8 隻為八仙過海 8 番）'
                       : 'Flowers (7 = Flower Hand 3F · 8 = All 8 Flowers 8F)'}
                   </p>
-                  <div className="grid grid-cols-4 gap-2 justify-items-center">
+                  <div className="grid grid-cols-4 justify-items-center gap-2">
                     {FLOWER_TILES.map((f) => {
                       const active = flowers.includes(f);
                       return (
@@ -748,20 +830,24 @@ export function HkFaanCalcModal({
                       ['robbingKong', isZh ? '搶槓' : 'Rob Kong'],
                       ['allConcealedWait', isZh ? '單吊坎坎糊' : 'Concealed Wait'],
                     ] as const
-                  ).map(([key, label]) => (
-                    <button
-                      key={key}
-                      type="button"
-                      onClick={() => handleToggleFlag(key)}
-                      className={`rounded-lg px-2.5 py-1.5 font-bold transition ${
-                        flags[key]
-                          ? 'bg-amber-400 text-emerald-950'
-                          : 'border border-emerald-700 bg-emerald-900/60 text-emerald-100'
-                      }`}
-                    >
-                      {label}
-                    </button>
-                  ))}
+                  ).map(([key, label]) => {
+                    const disabled = key === 'flowerDraw' && !options.countFlowers;
+                    return (
+                      <button
+                        key={key}
+                        type="button"
+                        disabled={disabled}
+                        onClick={() => handleToggleFlag(key)}
+                        className={`rounded-lg px-2.5 py-1.5 font-bold transition disabled:cursor-not-allowed disabled:opacity-30 ${
+                          flags[key] && !disabled
+                            ? 'bg-amber-400 text-emerald-950'
+                            : 'border border-emerald-700 bg-emerald-900/60 text-emerald-100'
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    );
+                  })}
                   {(['heaven', 'earth'] as const).map((he) => (
                     <button
                       key={he}
@@ -798,81 +884,96 @@ export function HkFaanCalcModal({
                   ['pattern', isZh ? '常見牌型' : 'Hand Patterns'],
                   ['limit', isZh ? '例牌／高番' : 'Limit Hands'],
                 ] as const
-              ).map(([groupKey, title]) => (
-                <div key={groupKey} className="space-y-1.5">
-                  <p className="text-[11px] font-semibold text-emerald-200">
-                    {title}
-                  </p>
-                  <div className="grid grid-cols-2 gap-1.5">
-                    {QUICK_CHIPS.filter((c) => c.group === groupKey).map((chip) => {
-                      const cnt = quickCounts[chip.id] ?? 0;
-                      if (chip.maxCount === 1) {
+              ).map(([groupKey, title]) => {
+                const visibleChips = QUICK_CHIPS.filter(
+                  (c) => c.group === groupKey && isQuickChipEnabled(c.id, options)
+                );
+                if (visibleChips.length === 0) return null;
+                return (
+                  <div key={groupKey} className="space-y-1.5">
+                    <p className="text-[11px] font-semibold text-emerald-200">
+                      {title}
+                    </p>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      {visibleChips.map((chip) => {
+                        const cnt = quickCounts[chip.id] ?? 0;
+                        const blockedBySelfDraw =
+                          chip.id === 'men_qing' &&
+                          !options.menQingWithSelfDraw &&
+                          quickHasSelfDraw;
+                        if (chip.maxCount === 1) {
+                          return (
+                            <button
+                              key={chip.id}
+                              type="button"
+                              onClick={() =>
+                                handleBumpQuickChip(chip, cnt > 0 ? -1 : 1)
+                              }
+                              className={`flex items-center justify-between rounded-xl border px-3 py-2 text-xs font-bold transition active:scale-95 ${
+                                cnt > 0 && blockedBySelfDraw
+                                  ? 'border-emerald-700 bg-emerald-900/40 text-emerald-300/60 line-through'
+                                  : cnt > 0
+                                  ? 'border-amber-300 bg-amber-400 text-emerald-950'
+                                  : 'border-emerald-700 bg-emerald-900/60 text-emerald-100'
+                              }`}
+                            >
+                              <span className="truncate">
+                                {isZh ? chip.zh : chip.en}
+                              </span>
+                              <span className="ml-1 shrink-0 tabular-nums opacity-85">
+                                {blockedBySelfDraw && cnt > 0
+                                  ? isZh
+                                    ? '不疊自摸'
+                                    : 'no SD'
+                                  : `${chip.faan}${t.faanUnit}`}
+                              </span>
+                            </button>
+                          );
+                        }
                         return (
-                          <button
+                          <div
                             key={chip.id}
-                            type="button"
-                            onClick={() =>
-                              handleBumpQuickChip(chip, cnt > 0 ? -1 : 1)
-                            }
-                            className={`flex items-center justify-between rounded-xl border px-3 py-2 text-xs font-bold transition active:scale-95 ${
+                            className={`flex items-center justify-between rounded-xl border px-2 py-1.5 text-xs font-bold ${
                               cnt > 0
-                                ? 'border-amber-300 bg-amber-400 text-emerald-950'
+                                ? 'border-amber-400/70 bg-amber-400/15 text-amber-200'
                                 : 'border-emerald-700 bg-emerald-900/60 text-emerald-100'
                             }`}
                           >
                             <span className="truncate">
-                              {isZh ? chip.zh : chip.en}
+                              {isZh ? chip.zh : chip.en}{' '}
+                              <span className="text-[10px] opacity-75">
+                                ({chip.faan}
+                                {t.faanUnit})
+                              </span>
                             </span>
-                            <span className="ml-1 shrink-0 tabular-nums opacity-85">
-                              {chip.faan}
-                              {t.faanUnit}
-                            </span>
-                          </button>
-                        );
-                      }
-                      return (
-                        <div
-                          key={chip.id}
-                          className={`flex items-center justify-between rounded-xl border px-2 py-1.5 text-xs font-bold ${
-                            cnt > 0
-                              ? 'border-amber-400/70 bg-amber-400/15 text-amber-200'
-                              : 'border-emerald-700 bg-emerald-900/60 text-emerald-100'
-                          }`}
-                        >
-                          <span className="truncate">
-                            {isZh ? chip.zh : chip.en}{' '}
-                            <span className="text-[10px] opacity-75">
-                              ({chip.faan}
-                              {t.faanUnit})
-                            </span>
-                          </span>
-                          <div className="flex items-center gap-1">
-                            <button
-                              type="button"
-                              disabled={cnt <= 0}
-                              onClick={() => handleBumpQuickChip(chip, -1)}
-                              className="h-5 w-5 rounded bg-emerald-800 text-white disabled:opacity-35"
-                            >
-                              −
-                            </button>
-                            <span className="w-3 text-center tabular-nums">
-                              {cnt}
-                            </span>
-                            <button
-                              type="button"
-                              disabled={cnt >= chip.maxCount}
-                              onClick={() => handleBumpQuickChip(chip, 1)}
-                              className="h-5 w-5 rounded bg-amber-400 text-emerald-950 disabled:opacity-35"
-                            >
-                              +
-                            </button>
+                            <div className="flex items-center gap-1">
+                              <button
+                                type="button"
+                                disabled={cnt <= 0}
+                                onClick={() => handleBumpQuickChip(chip, -1)}
+                                className="h-5 w-5 rounded bg-emerald-800 text-white disabled:opacity-35"
+                              >
+                                −
+                              </button>
+                              <span className="w-3 text-center tabular-nums">
+                                {cnt}
+                              </span>
+                              <button
+                                type="button"
+                                disabled={cnt >= chip.maxCount}
+                                onClick={() => handleBumpQuickChip(chip, 1)}
+                                className="h-5 w-5 rounded bg-amber-400 text-emerald-950 disabled:opacity-35"
+                              >
+                                +
+                              </button>
+                            </div>
                           </div>
-                        </div>
-                      );
-                    })}
+                        );
+                      })}
+                    </div>
                   </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
 
@@ -892,15 +993,19 @@ export function HkFaanCalcModal({
                   ? isZh
                     ? '有牌超過 4 隻，請檢查'
                     : 'A tile exceeds 4 copies'
+                  : options.countFlowers
+                  ? isZh
+                    ? '未組成有效食糊牌型（需 4 組搭子 + 1 對眼、十三幺，或 7 隻花糊）'
+                    : 'Not a valid winning hand (4 melds + pair, 13 Orphans, or 7 flowers)'
                   : isZh
-                  ? '未組成有效食糊牌型（需 4 組搭子 + 1 對眼、十三幺，或 7 隻花糊）'
-                  : 'Not a valid winning hand (4 melds + pair, 13 Orphans, or 7 flowers)'}
+                  ? '未組成有效食糊牌型（需 4 組搭子 + 1 對眼，或十三幺）'
+                  : 'Not a valid winning hand (4 melds + pair, or 13 Orphans)'}
               </p>
             ) : activeRaw === 0 ? (
               <p className="text-xs font-semibold text-amber-200">
                 {isZh
-                  ? '雞糊（0 番）— 未夠 3 番起糊'
-                  : 'Chicken hand (0F) — below minimum'}
+                  ? `雞糊（0 番）— 未夠 ${config.minFaan} 番起糊`
+                  : `Chicken hand (0F) — below ${config.minFaan}F minimum`}
               </p>
             ) : (
               <div className="space-y-2">

@@ -758,7 +758,7 @@ export function analyzeHkHand(params: {
   if (nineGatesWin) {
     candidates.push(
       evaluateCandidate(
-        [{ id: 'nine_gates', nameZh: '九寶蓮燈', nameEn: 'Nine Gates', faan: 10 }],
+        [{ id: 'nine_gates', nameZh: '九子連環', nameEn: 'Nine Gates', faan: 10 }],
         minFaan,
         maxFaan,
         expectedHandCount,

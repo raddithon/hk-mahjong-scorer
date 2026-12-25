@@ -90,7 +90,7 @@ const QUICK_CHIPS: readonly QuickChip[] = [
   { id: 'kan_kan_hu', zh: '坎坎糊', en: 'KanKanHu', faan: 8, maxCount: 1, group: 'limit' },
   { id: 'all_honors', zh: '字一色', en: 'All Honors', faan: 10, maxCount: 1, group: 'limit' },
   { id: 'all_terminals', zh: '清么九', en: 'All Terms', faan: 10, maxCount: 1, group: 'limit' },
-  { id: 'nine_gates', zh: '九寶蓮燈', en: 'Nine Gates', faan: 10, maxCount: 1, group: 'limit' },
+  { id: 'nine_gates', zh: '九子連環', en: 'Nine Gates', faan: 10, maxCount: 1, group: 'limit' },
   { id: 'big_winds', zh: '大四喜', en: 'Big Winds', faan: 13, maxCount: 1, group: 'limit' },
   { id: 'orphans', zh: '十三幺', en: '13 Orphans', faan: 13, maxCount: 1, group: 'limit' },
   { id: 'four_kongs', zh: '十八羅漢', en: '4 Kongs', faan: 13, maxCount: 1, group: 'limit' },

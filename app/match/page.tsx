@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import { useMemo, useState, useSyncExternalStore } from 'react';
 import { LangToggle, useLang } from '@/components/LangProvider';
+import { HkFaanCalcModal } from '@/components/HkFaanCalcModal';
 import {
   RecordRoundModal,
   type NewRoundPayload,
@@ -55,6 +56,7 @@ export default function MatchPage() {
   const [editingRound, setEditingRound] = useState<Round | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [showPayouts, setShowPayouts] = useState(false);
+  const [isCalcOpen, setIsCalcOpen] = useState(false);
 
   const sortedPlayers = useMemo(
     () => (match ? getSortedPlayersBySeat(match.players) : []),
@@ -345,7 +347,7 @@ export default function MatchPage() {
           </div>
 
           {/* Secondary Actions */}
-          <div className="grid grid-cols-2 gap-2">
+          <div className="grid grid-cols-3 gap-2">
             <button
               type="button"
               disabled={match.rounds.length === 0}
@@ -357,6 +359,13 @@ export default function MatchPage() {
               }`}
             >
               ↺ {t.undoLast}
+            </button>
+            <button
+              type="button"
+              onClick={() => setIsCalcOpen(true)}
+              className="rounded-xl border border-amber-400/50 bg-amber-400/15 py-2.5 text-sm font-semibold text-amber-200 transition hover:bg-amber-400/25 active:scale-95"
+            >
+              {isZh ? '計番' : 'Faan'}
             </button>
             <Link
               href="/setup"
@@ -545,9 +554,19 @@ export default function MatchPage() {
           key={editingRound?.id ?? 'new'}
           players={sortedPlayers}
           config={match.config}
+          prevailingWind={tableState?.prevailingWind ?? 'E'}
           initialRound={editingRound ?? undefined}
           onClose={handleCloseModal}
           onSave={handleSaveRound}
+        />
+      )}
+
+      {match && isCalcOpen && (
+        <HkFaanCalcModal
+          config={match.config}
+          initialPrevailingWind={tableState?.prevailingWind ?? 'E'}
+          initialSeatWind={tableState?.dealerSeat ?? 'E'}
+          onClose={() => setIsCalcOpen(false)}
         />
       )}
     </main>

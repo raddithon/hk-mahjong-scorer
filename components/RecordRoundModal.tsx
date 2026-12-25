@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from 'react';
 import { useLang } from './LangProvider';
+import { HkFaanCalcModal, type HkFaanCalcResult } from './HkFaanCalcModal';
 import {
   calculateRoundDeltas,
   formatMoney,
@@ -12,6 +13,7 @@ import {
   type Player,
   type Round,
   type RoundType,
+  type Wind,
 } from '@/lib/scoring';
 
 export interface NewRoundPayload {
@@ -26,6 +28,7 @@ export interface NewRoundPayload {
 interface RecordRoundModalProps {
   players: Player[];
   config: MatchConfig;
+  prevailingWind?: Wind;
   initialRound?: Round;
   onClose: () => void;
   onSave: (payload: NewRoundPayload) => void;
@@ -199,6 +202,7 @@ function detectMultiWinRound(
 export function RecordRoundModal({
   players,
   config,
+  prevailingWind = 'E',
   initialRound,
   onClose,
   onSave,
@@ -277,6 +281,11 @@ export function RecordRoundModal({
       })
     )
   );
+  const [calcTarget, setCalcTarget] = useState<
+    | { mode: 'single' }
+    | { mode: 'multi'; playerId: string }
+    | null
+  >(null);
 
   const faanOptions = useMemo(() => {
     const options: number[] = [];
@@ -426,6 +435,32 @@ export function RecordRoundModal({
       }
       return { ...prev, [playerId]: `-${current}` };
     });
+  }
+
+  function handleApplyCalculatedFaan(result: HkFaanCalcResult) {
+    if (!calcTarget) return;
+    if (calcTarget.mode === 'single') {
+      setFaan(result.faan);
+      if (result.breakdown) {
+        setNote(result.breakdown.slice(0, 120));
+      }
+    } else {
+      setMultiFaanMap((prev) => ({
+        ...prev,
+        [calcTarget.playerId]: result.faan,
+      }));
+      if (result.breakdown) {
+        const wName =
+          players.find((p) => p.id === calcTarget.playerId)?.name ?? '';
+        const tag = wName ? `${wName}:${result.breakdown}` : result.breakdown;
+        setNote((prev) => {
+          const trimmed = prev.trim();
+          const combined = trimmed ? `${trimmed}; ${tag}` : tag;
+          return combined.slice(0, 120);
+        });
+      }
+    }
+    setCalcTarget(null);
   }
 
   function handleSubmit() {
@@ -773,9 +808,23 @@ export function RecordRoundModal({
                                   {winner.name}
                                 </span>
                               </div>
-                              <span className="shrink-0 text-xs font-bold text-emerald-300 tabular-nums">
-                                {formatMoney(payout, true)}
-                              </span>
+                              <div className="flex shrink-0 items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setCalcTarget({
+                                      mode: 'multi',
+                                      playerId: winner.id,
+                                    })
+                                  }
+                                  className="rounded-md border border-amber-400/50 bg-amber-400/15 px-2 py-0.5 text-[11px] font-bold text-amber-200 hover:bg-amber-400/25 active:scale-95"
+                                >
+                                  {isZh ? '計番' : 'Calc'}
+                                </button>
+                                <span className="text-xs font-bold text-emerald-300 tabular-nums">
+                                  {formatMoney(payout, true)}
+                                </span>
+                              </div>
                             </div>
                             <div className="grid grid-cols-4 gap-1.5">
                               {faanOptions.map((option) => (
@@ -957,10 +1006,19 @@ export function RecordRoundModal({
 
                       {/* Faan Picker */}
                       <div>
-                        <div className="mb-2 flex items-baseline justify-between">
-                          <p className="text-xs font-semibold text-emerald-200">
-                            {t.faan}
-                          </p>
+                        <div className="mb-2 flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-2">
+                            <p className="text-xs font-semibold text-emerald-200">
+                              {t.faan}
+                            </p>
+                            <button
+                              type="button"
+                              onClick={() => setCalcTarget({ mode: 'single' })}
+                              className="rounded-md border border-amber-400/50 bg-amber-400/15 px-2 py-0.5 text-[11px] font-bold text-amber-200 hover:bg-amber-400/25 active:scale-95"
+                            >
+                              {isZh ? '點牌計番' : 'Calc Faan'}
+                            </button>
+                          </div>
                           <span className="text-[11px] text-amber-300/90 tabular-nums">
                             {t.roundTypes.discard}:{' '}
                             {formatMoney(currentDiscardPayout)}
@@ -1270,7 +1328,7 @@ export function RecordRoundModal({
               type="text"
               value={note}
               onChange={(e) => setNote(e.target.value)}
-              maxLength={40}
+              maxLength={120}
               placeholder={
                 tab === 'false_win'
                   ? isZh
@@ -1307,6 +1365,37 @@ export function RecordRoundModal({
           </button>
         </div>
       </div>
+
+      {calcTarget && (
+        <HkFaanCalcModal
+          config={config}
+          initialPrevailingWind={prevailingWind}
+          initialSeatWind={
+            players.find(
+              (p) =>
+                p.id ===
+                (calcTarget.mode === 'single'
+                  ? winnerId
+                  : calcTarget.playerId)
+            )?.seat ?? 'E'
+          }
+          initialSelfDraw={
+            calcTarget.mode === 'single' &&
+            (faanType === 'self_draw' || faanType === 'bao_self_draw')
+          }
+          playerLabel={
+            players.find(
+              (p) =>
+                p.id ===
+                (calcTarget.mode === 'single'
+                  ? winnerId
+                  : calcTarget.playerId)
+            )?.name
+          }
+          onClose={() => setCalcTarget(null)}
+          onApply={handleApplyCalculatedFaan}
+        />
+      )}
     </div>
   );
 }

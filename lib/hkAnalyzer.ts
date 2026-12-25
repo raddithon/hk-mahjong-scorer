@@ -570,7 +570,7 @@ function scoreDecomposition(params: {
   }
 
   if (isMixedTerminals) {
-    items.push({ id: 'mixed_terminals', nameZh: '花么九', nameEn: 'Mixed Terminals', faan: 1 });
+    items.push({ id: 'mixed_terminals', nameZh: '混幺九', nameEn: 'Mixed Terminals', faan: 1 });
   }
 
   if (!isKanKanHu) {

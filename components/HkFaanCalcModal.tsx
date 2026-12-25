@@ -81,7 +81,7 @@ const QUICK_CHIPS: readonly QuickChip[] = [
   { id: 'robbing_kong', zh: '搶槓', en: 'Rob Kong', faan: 1, maxCount: 1, group: 'basic' },
   { id: 'all_pungs', zh: '對對糊', en: 'All Pungs', faan: 3, maxCount: 1, group: 'pattern' },
   { id: 'half_flush', zh: '混一色', en: 'Half Flush', faan: 3, maxCount: 1, group: 'pattern' },
-  { id: 'mixed_term', zh: '花么九(+1)', en: 'Mix Term(+1)', faan: 1, maxCount: 1, group: 'pattern' },
+  { id: 'mixed_term', zh: '混幺九(+1)', en: 'Mix Term(+1)', faan: 1, maxCount: 1, group: 'pattern' },
   { id: 'small_dragons', zh: '小三元', en: 'Sm Dragons', faan: 5, maxCount: 1, group: 'pattern' },
   { id: 'small_winds', zh: '小四喜', en: 'Sm Winds', faan: 6, maxCount: 1, group: 'pattern' },
   { id: 'full_flush', zh: '清一色', en: 'Full Flush', faan: 7, maxCount: 1, group: 'pattern' },
@@ -219,6 +219,13 @@ export function HkFaanCalcModal({
     for (const chip of QUICK_CHIPS) {
       if (!isQuickChipEnabled(chip.id, options)) continue;
       if (quickHasNoFlower && FLOWER_CHIP_IDS.has(chip.id)) continue;
+      if (
+        chip.id === 'mixed_term' &&
+        (quickCounts.all_pungs ?? 0) <= 0 &&
+        (quickCounts.kan_kan_hu ?? 0) <= 0
+      ) {
+        continue;
+      }
       if (
         chip.id === 'men_qing' &&
         !options.menQingWithSelfDraw &&
@@ -402,6 +409,11 @@ export function HkFaanCalcModal({
       const copy = { ...prev };
       if (next === 0) {
         delete copy[chip.id];
+        if (chip.id === 'all_pungs' && !copy.kan_kan_hu) {
+          delete copy.mixed_term;
+        } else if (chip.id === 'kan_kan_hu' && !copy.all_pungs) {
+          delete copy.mixed_term;
+        }
         return copy;
       }
       if (chip.id === 'no_flower') {
@@ -410,6 +422,8 @@ export function HkFaanCalcModal({
         }
       } else if (FLOWER_CHIP_IDS.has(chip.id)) {
         delete copy.no_flower;
+      } else if (chip.id === 'mixed_term' && !copy.kan_kan_hu) {
+        copy.all_pungs = 1;
       }
       copy[chip.id] = next;
       return copy;

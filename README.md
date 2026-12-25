@@ -1,4 +1,3 @@
-cd ~/hk-mahjong-scorer && cat <<'EOF' > README.md
 # 廣東麻雀計分 | HK Mahjong Scorer
 
 A mobile-friendly, bilingual (**繁體中文 / English**) Hong Kong Mahjong scorekeeper and 13-tile faan calculator built with Next.js and TypeScript.
@@ -82,4 +81,3 @@ lib/
 ```
 EOF
 
-git --no-pager status -sb

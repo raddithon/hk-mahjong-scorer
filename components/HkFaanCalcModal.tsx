@@ -65,6 +65,71 @@ const FLOWER_CHIP_IDS = new Set([
   'eight_flowers',
 ]);
 
+const STANDALONE_CHIP_IDS = new Set([
+  "flower_hand",
+  "eight_flowers",
+  "all_honors",
+  "all_terminals",
+  "nine_gates",
+  "big_winds",
+  "orphans",
+  "four_kongs",
+  "heaven_earth",
+]);
+
+const CONFLICT_PAIRS: ReadonlyArray<readonly [string, string]> = [
+  // Flush
+  ["half_flush", "full_flush"],
+
+  // Hand structure
+  ["ping_hu", "all_pungs"],
+  ["ping_hu", "kan_kan_hu"],
+  ["all_pungs", "kan_kan_hu"],
+
+  // Ping Hu (no pungs or kongs)
+  ["ping_hu", "round_wind"],
+  ["ping_hu", "seat_wind"],
+  ["ping_hu", "dragon"],
+  ["ping_hu", "small_dragons"],
+  ["ping_hu", "big_dragons"],
+  ["ping_hu", "small_winds"],
+  ["ping_hu", "mixed_term"],
+  ["ping_hu", "kong_draw"],
+
+  // Full Flush (no honors)
+  ["full_flush", "round_wind"],
+  ["full_flush", "seat_wind"],
+  ["full_flush", "dragon"],
+  ["full_flush", "small_dragons"],
+  ["full_flush", "big_dragons"],
+  ["full_flush", "small_winds"],
+  ["full_flush", "mixed_term"],
+
+  // Dragons (mutually exclusive tiers)
+  ["dragon", "small_dragons"],
+  ["dragon", "big_dragons"],
+  ["small_dragons", "big_dragons"],
+
+  // Winds (Small Four Winds replaces round/seat wind)
+  ["small_winds", "round_wind"],
+  ["small_winds", "seat_wind"],
+
+  // Meld-slot impossibilities (>4 melds or 2 pairs)
+  ["small_winds", "small_dragons"],
+  ["small_winds", "big_dragons"],
+
+  // Win conditions
+  ["robbing_kong", "self_draw"],
+  ["robbing_kong", "kong_draw"],
+  ["kan_kan_hu", "robbing_kong"],
+];
+
+const CONFLICT_MAP: Record<string, string[]> = {};
+for (const [a, b] of CONFLICT_PAIRS) {
+  (CONFLICT_MAP[a] ??= []).push(b);
+  (CONFLICT_MAP[b] ??= []).push(a);
+}
+
 const QUICK_CHIPS: readonly QuickChip[] = [
   { id: 'ping_hu', zh: '平糊', en: 'All Seq', faan: 1, maxCount: 1, group: 'basic' },
   { id: 'men_qing', zh: '門前清', en: 'Concealed', faan: 1, maxCount: 1, group: 'basic' },
@@ -103,6 +168,101 @@ const MELD_LABEL: Record<HkMeldType, { zh: string; en: string }> = {
   open_kong: { zh: '明槓', en: 'O.Kong' },
   closed_kong: { zh: '暗槓', en: 'C.Kong' },
 };
+
+function getChipLabel(chipId: string, isZh: boolean): string {
+  const found = QUICK_CHIPS.find((c) => c.id === chipId);
+  if (!found) return chipId;
+  return isZh ? found.zh : found.en;
+}
+
+function getEffectiveChipMax(
+  chip: QuickChip,
+  quickCounts: Record<string, number>
+): number {
+  if (chip.id === "dragon" && (quickCounts.small_winds ?? 0) > 0) {
+    return 1;
+  }
+  if (chip.id === "seat_flower") {
+    return Math.max(0, 2 - (quickCounts.flower_set ?? 0));
+  }
+  if (chip.id === "flower_set") {
+    return Math.max(0, 2 - (quickCounts.seat_flower ?? 0));
+  }
+  return chip.maxCount;
+}
+
+function getActiveStandaloneId(
+  quickCounts: Record<string, number>,
+  options: HkRuleOptions
+): string | null {
+  for (const id of STANDALONE_CHIP_IDS) {
+    if (!isQuickChipEnabled(id, options)) continue;
+    if ((quickCounts[id] ?? 0) > 0) return id;
+  }
+  return null;
+}
+
+function getConflictReason(
+  chipId: string,
+  quickCounts: Record<string, number>,
+  options: HkRuleOptions,
+  isZh: boolean
+): string | null {
+  const activeStandalone = getActiveStandaloneId(quickCounts, options);
+  if (activeStandalone && activeStandalone !== chipId) {
+    return getChipLabel(activeStandalone, isZh);
+  }
+
+  const hasNoFlower =
+    options.countFlowers &&
+    options.countNoFlower &&
+    (quickCounts.no_flower ?? 0) > 0;
+  if (hasNoFlower && FLOWER_CHIP_IDS.has(chipId)) {
+    return getChipLabel("no_flower", isZh);
+  }
+
+  if (chipId === "no_flower" && options.countFlowers) {
+    const activeFlowerId = Array.from(FLOWER_CHIP_IDS).find(
+      (id) => (quickCounts[id] ?? 0) > 0
+    );
+    if (activeFlowerId) {
+      return getChipLabel(activeFlowerId, isZh);
+    }
+  }
+
+  // Keep standalone limit hands clickable even if 自摸 is pre-selected
+  if (STANDALONE_CHIP_IDS.has(chipId)) {
+    return null;
+  }
+
+  if (
+    (quickCounts.kan_kan_hu ?? 0) > 0 &&
+    (chipId === "men_qing" || chipId === "self_draw")
+  ) {
+    return getChipLabel("kan_kan_hu", isZh);
+  }
+
+  const conflicts = CONFLICT_MAP[chipId];
+  if (conflicts) {
+    for (const otherId of conflicts) {
+      if ((quickCounts[otherId] ?? 0) > 0) {
+        return getChipLabel(otherId, isZh);
+      }
+    }
+  }
+
+  if (chipId === "small_winds" && (quickCounts.dragon ?? 0) >= 2) {
+    return `${getChipLabel("dragon", isZh)}×${quickCounts.dragon}`;
+  }
+  if (chipId === "seat_flower" && (quickCounts.flower_set ?? 0) >= 2) {
+    return `${getChipLabel("flower_set", isZh)}×2`;
+  }
+  if (chipId === "flower_set" && (quickCounts.seat_flower ?? 0) >= 2) {
+    return `${getChipLabel("seat_flower", isZh)}×2`;
+  }
+
+  return null;
+}
 
 function isQuickChipEnabled(chipId: string, options: HkRuleOptions): boolean {
   if (chipId === 'men_qing') return options.countMenQing;
@@ -207,27 +367,29 @@ export function HkFaanCalcModal({
     options.countNoFlower &&
     (quickCounts.no_flower ?? 0) > 0;
 
-  const quickHasFlower =
-    options.countFlowers &&
-    Object.entries(quickCounts).some(
-      ([id, cnt]) => FLOWER_CHIP_IDS.has(id) && cnt > 0
-    );
-
   const quickSummary = useMemo(() => {
+    const activeStandalone = getActiveStandaloneId(quickCounts, options);
     let raw = 0;
     const names: string[] = [];
     for (const chip of QUICK_CHIPS) {
       if (!isQuickChipEnabled(chip.id, options)) continue;
+      if (activeStandalone && chip.id !== activeStandalone) continue;
       if (quickHasNoFlower && FLOWER_CHIP_IDS.has(chip.id)) continue;
       if (
-        chip.id === 'mixed_term' &&
+        (quickCounts.kan_kan_hu ?? 0) > 0 &&
+        (chip.id === "men_qing" || chip.id === "self_draw")
+      ) {
+        continue;
+      }
+      if (
+        chip.id === "mixed_term" &&
         (quickCounts.all_pungs ?? 0) <= 0 &&
         (quickCounts.kan_kan_hu ?? 0) <= 0
       ) {
         continue;
       }
       if (
-        chip.id === 'men_qing' &&
+        chip.id === "men_qing" &&
         !options.menQingWithSelfDraw &&
         quickHasSelfDraw
       ) {
@@ -245,7 +407,7 @@ export function HkFaanCalcModal({
       effective,
       meetsMin: raw >= config.minFaan,
       isLimit: raw >= config.maxFaan,
-      breakdown: names.join(isZh ? '、' : ', '),
+      breakdown: names.join(isZh ? "、" : ", "),
     };
   }, [
     quickCounts,
@@ -405,25 +567,43 @@ export function HkFaanCalcModal({
     if (!isQuickChipEnabled(chip.id, options)) return;
     setQuickCounts((prev) => {
       const cur = prev[chip.id] ?? 0;
-      const next = Math.max(0, Math.min(chip.maxCount, cur + delta));
+      if (delta > 0) {
+        if (getConflictReason(chip.id, prev, options, isZh) !== null) {
+          return prev;
+        }
+        const maxAllowed = getEffectiveChipMax(chip, prev);
+        if (cur >= maxAllowed) return prev;
+        if (STANDALONE_CHIP_IDS.has(chip.id)) {
+          return { [chip.id]: 1 };
+        }
+        const copy = { ...prev };
+        if (chip.id === "kan_kan_hu") {
+          delete copy.men_qing;
+          delete copy.self_draw;
+          delete copy.robbing_kong;
+        } else if (chip.id === "no_flower") {
+          for (const id of FLOWER_CHIP_IDS) {
+            delete copy[id];
+          }
+        } else if (FLOWER_CHIP_IDS.has(chip.id)) {
+          delete copy.no_flower;
+        } else if (chip.id === "mixed_term" && !copy.kan_kan_hu) {
+          copy.all_pungs = 1;
+        }
+        copy[chip.id] = Math.min(maxAllowed, cur + delta);
+        return copy;
+      }
+
+      const next = Math.max(0, cur + delta);
       const copy = { ...prev };
       if (next === 0) {
         delete copy[chip.id];
-        if (chip.id === 'all_pungs' && !copy.kan_kan_hu) {
+        if (chip.id === "all_pungs" && !copy.kan_kan_hu) {
           delete copy.mixed_term;
-        } else if (chip.id === 'kan_kan_hu' && !copy.all_pungs) {
+        } else if (chip.id === "kan_kan_hu" && !copy.all_pungs) {
           delete copy.mixed_term;
         }
         return copy;
-      }
-      if (chip.id === 'no_flower') {
-        for (const id of FLOWER_CHIP_IDS) {
-          delete copy[id];
-        }
-      } else if (FLOWER_CHIP_IDS.has(chip.id)) {
-        delete copy.no_flower;
-      } else if (chip.id === 'mixed_term' && !copy.kan_kan_hu) {
-        copy.all_pungs = 1;
       }
       copy[chip.id] = next;
       return copy;
@@ -960,11 +1140,19 @@ export function HkFaanCalcModal({
                     <div className="grid grid-cols-2 gap-1.5">
                       {visibleChips.map((chip) => {
                         const cnt = quickCounts[chip.id] ?? 0;
-                        const blockedByNoFlower =
-                          quickHasNoFlower && FLOWER_CHIP_IDS.has(chip.id);
-                        const blockedByFlower =
-                          quickHasFlower && chip.id === 'no_flower';
-                        const chipDisabled = blockedByNoFlower || blockedByFlower;
+                        const conflictReason = getConflictReason(
+                          chip.id,
+                          quickCounts,
+                          options,
+                          isZh
+                        );
+                        const chipDisabled = conflictReason !== null;
+                        const effectiveMax = getEffectiveChipMax(chip, quickCounts);
+                        const conflictTitle = conflictReason
+                          ? isZh
+                            ? `與「${conflictReason}」衝突`
+                            : `Conflicts with ${conflictReason}`
+                          : undefined;
                         const blockedBySelfDraw =
                           chip.id === 'men_qing' &&
                           !options.menQingWithSelfDraw &&
@@ -976,6 +1164,7 @@ export function HkFaanCalcModal({
                               key={chip.id}
                               type="button"
                               disabled={chipDisabled}
+                              title={conflictTitle}
                               onClick={() =>
                                 handleBumpQuickChip(chip, cnt > 0 ? -1 : 1)
                               }
@@ -1003,6 +1192,7 @@ export function HkFaanCalcModal({
                         return (
                           <div
                             key={chip.id}
+                            title={conflictTitle}
                             className={`flex items-center justify-between rounded-xl border px-2 py-1.5 text-xs font-bold ${
                               chipDisabled
                                 ? 'cursor-not-allowed border-emerald-800 bg-emerald-900/40 text-emerald-300/50 opacity-40'
@@ -1032,7 +1222,7 @@ export function HkFaanCalcModal({
                               </span>
                               <button
                                 type="button"
-                                disabled={chipDisabled || cnt >= chip.maxCount}
+                                disabled={chipDisabled || cnt >= effectiveMax}
                                 onClick={() => handleBumpQuickChip(chip, 1)}
                                 className="h-5 w-5 rounded bg-amber-400 text-emerald-950 disabled:opacity-35"
                               >

@@ -58,6 +58,13 @@ interface QuickChip {
   group: 'basic' | 'pattern' | 'limit';
 }
 
+const FLOWER_CHIP_IDS = new Set([
+  'seat_flower',
+  'flower_set',
+  'flower_hand',
+  'eight_flowers',
+]);
+
 const QUICK_CHIPS: readonly QuickChip[] = [
   { id: 'ping_hu', zh: '平糊', en: 'All Seq', faan: 1, maxCount: 1, group: 'basic' },
   { id: 'men_qing', zh: '門前清', en: 'Concealed', faan: 1, maxCount: 1, group: 'basic' },
@@ -70,7 +77,6 @@ const QUICK_CHIPS: readonly QuickChip[] = [
   { id: 'flower_set', zh: '一台花', en: 'Flower Set', faan: 2, maxCount: 2, group: 'basic' },
   { id: 'flower_hand', zh: '花糊 (7花)', en: 'Flower Hand (7)', faan: 3, maxCount: 1, group: 'basic' },
   { id: 'kong_draw', zh: '槓上開花', en: 'Kong Bloom', faan: 1, maxCount: 1, group: 'basic' },
-  { id: 'flower_draw', zh: '花上食糊', en: 'Flower Bloom', faan: 1, maxCount: 1, group: 'basic' },
   { id: 'last_tile', zh: '海底撈月', en: 'Last Tile', faan: 1, maxCount: 1, group: 'basic' },
   { id: 'robbing_kong', zh: '搶槓', en: 'Rob Kong', faan: 1, maxCount: 1, group: 'basic' },
   { id: 'all_pungs', zh: '對對糊', en: 'All Pungs', faan: 3, maxCount: 1, group: 'pattern' },
@@ -102,15 +108,7 @@ function isQuickChipEnabled(chipId: string, options: HkRuleOptions): boolean {
   if (chipId === 'men_qing') return options.countMenQing;
   if (chipId === 'ping_hu') return options.countPingHu;
   if (chipId === 'no_flower') return options.countFlowers && options.countNoFlower;
-  if (
-    chipId === 'seat_flower' ||
-    chipId === 'flower_set' ||
-    chipId === 'flower_hand' ||
-    chipId === 'eight_flowers' ||
-    chipId === 'flower_draw'
-  ) {
-    return options.countFlowers;
-  }
+  if (FLOWER_CHIP_IDS.has(chipId)) return options.countFlowers;
   return true;
 }
 
@@ -157,6 +155,9 @@ export function HkFaanCalcModal({
     }
   );
 
+  const effectiveBrush: InputBrush =
+    !options.countFlowers && brush === 'flower' ? 'hand' : brush;
+
   const usedCounts = useMemo(() => {
     const map: Record<string, number> = {};
     for (const tile of handTiles) {
@@ -199,15 +200,25 @@ export function HkFaanCalcModal({
   );
 
   const quickHasSelfDraw =
-    (quickCounts.self_draw ?? 0) > 0 ||
-    (quickCounts.kong_draw ?? 0) > 0 ||
-    (options.countFlowers && (quickCounts.flower_draw ?? 0) > 0);
+    (quickCounts.self_draw ?? 0) > 0 || (quickCounts.kong_draw ?? 0) > 0;
+
+  const quickHasNoFlower =
+    options.countFlowers &&
+    options.countNoFlower &&
+    (quickCounts.no_flower ?? 0) > 0;
+
+  const quickHasFlower =
+    options.countFlowers &&
+    Object.entries(quickCounts).some(
+      ([id, cnt]) => FLOWER_CHIP_IDS.has(id) && cnt > 0
+    );
 
   const quickSummary = useMemo(() => {
     let raw = 0;
     const names: string[] = [];
     for (const chip of QUICK_CHIPS) {
       if (!isQuickChipEnabled(chip.id, options)) continue;
+      if (quickHasNoFlower && FLOWER_CHIP_IDS.has(chip.id)) continue;
       if (
         chip.id === 'men_qing' &&
         !options.menQingWithSelfDraw &&
@@ -229,7 +240,15 @@ export function HkFaanCalcModal({
       isLimit: raw >= config.maxFaan,
       breakdown: names.join(isZh ? '、' : ', '),
     };
-  }, [quickCounts, options, quickHasSelfDraw, config.minFaan, config.maxFaan, isZh]);
+  }, [
+    quickCounts,
+    options,
+    quickHasSelfDraw,
+    quickHasNoFlower,
+    config.minFaan,
+    config.maxFaan,
+    isZh,
+  ]);
 
   const activeReady =
     mode === 'tiles'
@@ -252,8 +271,24 @@ export function HkFaanCalcModal({
   function handleToggleRule(key: keyof HkRuleOptions) {
     const nextValue = !options[key];
     const next: HkRuleOptions = { ...options, [key]: nextValue };
-    if (key === 'countFlowers' && !nextValue && brush === 'flower') {
-      setBrush('hand');
+    if (key === 'countFlowers' && !nextValue) {
+      setFlowers([]);
+      setBrush((prev) => (prev === 'flower' ? 'hand' : prev));
+      setQuickCounts((prev) => {
+        const copy = { ...prev };
+        delete copy.no_flower;
+        for (const id of FLOWER_CHIP_IDS) {
+          delete copy[id];
+        }
+        return copy;
+      });
+    } else if (key === 'countNoFlower' && !nextValue) {
+      setQuickCounts((prev) => {
+        if (!('no_flower' in prev)) return prev;
+        const copy = { ...prev };
+        delete copy.no_flower;
+        return copy;
+      });
     }
     saveHkRuleOptions(next);
   }
@@ -270,8 +305,8 @@ export function HkFaanCalcModal({
   }
 
   function handleTapNormalTile(tile: NormalTileId) {
-    if (brush === 'flower') return;
-    if (brush === 'hand') {
+    if (effectiveBrush === 'flower') return;
+    if (effectiveBrush === 'hand') {
       if (handTiles.length >= expectedHandCount) return;
       if ((usedCounts[tile] ?? 0) >= 4) return;
       setHandTiles((prev) => sortNormalTiles([...prev, tile]));
@@ -280,7 +315,7 @@ export function HkFaanCalcModal({
 
     if (melds.length >= 4) return;
 
-    const meldType: HkMeldType = brush;
+    const meldType: HkMeldType = effectiveBrush;
     let tilesToAdd: NormalTileId[] | null = null;
     if (meldType === 'chi') {
       tilesToAdd = getChiTiles(tile);
@@ -305,6 +340,7 @@ export function HkFaanCalcModal({
   }
 
   function handleToggleFlower(flower: FlowerTileId) {
+    if (!options.countFlowers) return;
     setFlowers((prev) =>
       prev.includes(flower)
         ? prev.filter((f) => f !== flower)
@@ -338,40 +374,45 @@ export function HkFaanCalcModal({
       | 'lastTile'
       | 'kongDraw'
       | 'robbingKong'
-      | 'flowerDraw'
       | 'allConcealedWait'
   ) {
-    if (key === 'flowerDraw' && !options.countFlowers) return;
     setFlags((prev) => {
       const nextVal = !prev[key];
       const next: HkWinFlags = { ...prev, [key]: nextVal };
-      if ((key === 'kongDraw' || key === 'flowerDraw') && nextVal) {
+      if (key === 'kongDraw' && nextVal) {
         next.selfDraw = true;
         next.robbingKong = false;
       } else if (key === 'robbingKong' && nextVal) {
         next.selfDraw = false;
         next.kongDraw = false;
-        next.flowerDraw = false;
       } else if (key === 'selfDraw' && nextVal) {
         next.robbingKong = false;
       } else if (key === 'selfDraw' && !nextVal) {
         next.kongDraw = false;
-        next.flowerDraw = false;
       }
       return next;
     });
   }
 
   function handleBumpQuickChip(chip: QuickChip, delta: number) {
+    if (!isQuickChipEnabled(chip.id, options)) return;
     setQuickCounts((prev) => {
       const cur = prev[chip.id] ?? 0;
       const next = Math.max(0, Math.min(chip.maxCount, cur + delta));
+      const copy = { ...prev };
       if (next === 0) {
-        const copy = { ...prev };
         delete copy[chip.id];
         return copy;
       }
-      return { ...prev, [chip.id]: next };
+      if (chip.id === 'no_flower') {
+        for (const id of FLOWER_CHIP_IDS) {
+          delete copy[id];
+        }
+      } else if (FLOWER_CHIP_IDS.has(chip.id)) {
+        delete copy.no_flower;
+      }
+      copy[chip.id] = next;
+      return copy;
     });
   }
 
@@ -474,7 +515,7 @@ export function HkFaanCalcModal({
                     : 'border-emerald-800 bg-emerald-900/40 text-emerald-400/60 line-through'
                 }`}
               >
-                {isZh ? '花牌' : 'Flowers'}
+                {isZh ? '玩花牌' : 'Flowers'}
               </button>
               <button
                 type="button"
@@ -487,7 +528,7 @@ export function HkFaanCalcModal({
                     : 'border-emerald-800 bg-emerald-900/40 text-emerald-400/60 line-through'
                 }`}
               >
-                {isZh ? '無花' : 'No Flower'}
+                {isZh ? '無花(+1)' : '0-Flw (+1F)'}
               </button>
             </div>
             <button
@@ -695,7 +736,7 @@ export function HkFaanCalcModal({
                         disabled={disabled}
                         onClick={() => setBrush(b)}
                         className={`rounded-lg py-1.5 text-[11px] font-bold transition disabled:cursor-not-allowed disabled:opacity-30 ${
-                          brush === b && !disabled
+                          effectiveBrush === b && !disabled
                             ? 'bg-amber-400 text-emerald-950'
                             : 'border border-emerald-700 bg-emerald-900/60 text-emerald-100'
                         }`}
@@ -705,7 +746,7 @@ export function HkFaanCalcModal({
                     );
                   })}
                 </div>
-                {brush === 'chi' && (
+                {effectiveBrush === 'chi' && (
                   <p className="text-[10px] text-amber-200/80">
                     {isZh
                       ? '點選順子第一隻（如點 8/9 自動組成 7-8-9）'
@@ -715,7 +756,7 @@ export function HkFaanCalcModal({
               </div>
 
               {/* Tile Palette */}
-              {brush === 'flower' && options.countFlowers ? (
+              {effectiveBrush === 'flower' && options.countFlowers ? (
                 <div className="space-y-2 rounded-xl border border-emerald-800 bg-emerald-900/45 p-3">
                   <p className="text-[10px] font-semibold text-emerald-200">
                     {isZh
@@ -753,12 +794,12 @@ export function HkFaanCalcModal({
                         {grp.tiles.map((tile) => {
                           const count = usedCounts[tile] ?? 0;
                           const disabled =
-                            brush === 'hand'
+                            effectiveBrush === 'hand'
                               ? count >= 4 || handTiles.length >= expectedHandCount
                               : melds.length >= 4 ||
-                                (brush === 'chi'
+                                (effectiveBrush === 'chi'
                                   ? !canAddTiles(getChiTiles(tile) ?? [])
-                                  : count + (brush === 'pon' ? 3 : 4) > 4);
+                                  : count + (effectiveBrush === 'pon' ? 3 : 4) > 4);
                           return (
                             <button
                               key={tile}
@@ -788,11 +829,11 @@ export function HkFaanCalcModal({
                       {HONOR_TILES.map((tile) => {
                         const count = usedCounts[tile] ?? 0;
                         const disabled =
-                          brush === 'chi' ||
-                          (brush === 'hand'
+                          effectiveBrush === 'chi' ||
+                          (effectiveBrush === 'hand'
                             ? count >= 4 || handTiles.length >= expectedHandCount
                             : melds.length >= 4 ||
-                              count + (brush === 'pon' ? 3 : 4) > 4);
+                              count + (effectiveBrush === 'pon' ? 3 : 4) > 4);
                         return (
                           <button
                             key={tile}
@@ -825,29 +866,24 @@ export function HkFaanCalcModal({
                     [
                       ['selfDraw', isZh ? '自摸' : 'Self-Draw'],
                       ['kongDraw', isZh ? '槓上開花' : 'Kong Bloom'],
-                      ['flowerDraw', isZh ? '花上食糊' : 'Flower Bloom'],
                       ['lastTile', isZh ? '海底撈月' : 'Last Tile'],
                       ['robbingKong', isZh ? '搶槓' : 'Rob Kong'],
                       ['allConcealedWait', isZh ? '單吊坎坎糊' : 'Concealed Wait'],
                     ] as const
-                  ).map(([key, label]) => {
-                    const disabled = key === 'flowerDraw' && !options.countFlowers;
-                    return (
-                      <button
-                        key={key}
-                        type="button"
-                        disabled={disabled}
-                        onClick={() => handleToggleFlag(key)}
-                        className={`rounded-lg px-2.5 py-1.5 font-bold transition disabled:cursor-not-allowed disabled:opacity-30 ${
-                          flags[key] && !disabled
-                            ? 'bg-amber-400 text-emerald-950'
-                            : 'border border-emerald-700 bg-emerald-900/60 text-emerald-100'
-                        }`}
-                      >
-                        {label}
-                      </button>
-                    );
-                  })}
+                  ).map(([key, label]) => (
+                    <button
+                      key={key}
+                      type="button"
+                      onClick={() => handleToggleFlag(key)}
+                      className={`rounded-lg px-2.5 py-1.5 font-bold transition ${
+                        flags[key]
+                          ? 'bg-amber-400 text-emerald-950'
+                          : 'border border-emerald-700 bg-emerald-900/60 text-emerald-100'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
                   {(['heaven', 'earth'] as const).map((he) => (
                     <button
                       key={he}
@@ -897,22 +933,29 @@ export function HkFaanCalcModal({
                     <div className="grid grid-cols-2 gap-1.5">
                       {visibleChips.map((chip) => {
                         const cnt = quickCounts[chip.id] ?? 0;
+                        const blockedByNoFlower =
+                          quickHasNoFlower && FLOWER_CHIP_IDS.has(chip.id);
+                        const blockedByFlower =
+                          quickHasFlower && chip.id === 'no_flower';
+                        const chipDisabled = blockedByNoFlower || blockedByFlower;
                         const blockedBySelfDraw =
                           chip.id === 'men_qing' &&
                           !options.menQingWithSelfDraw &&
                           quickHasSelfDraw;
+
                         if (chip.maxCount === 1) {
                           return (
                             <button
                               key={chip.id}
                               type="button"
+                              disabled={chipDisabled}
                               onClick={() =>
                                 handleBumpQuickChip(chip, cnt > 0 ? -1 : 1)
                               }
-                              className={`flex items-center justify-between rounded-xl border px-3 py-2 text-xs font-bold transition active:scale-95 ${
+                              className={`flex items-center justify-between rounded-xl border px-3 py-2 text-xs font-bold transition active:scale-95 disabled:cursor-not-allowed disabled:opacity-35 disabled:active:scale-100 ${
                                 cnt > 0 && blockedBySelfDraw
                                   ? 'border-emerald-700 bg-emerald-900/40 text-emerald-300/60 line-through'
-                                  : cnt > 0
+                                  : cnt > 0 && !chipDisabled
                                   ? 'border-amber-300 bg-amber-400 text-emerald-950'
                                   : 'border-emerald-700 bg-emerald-900/60 text-emerald-100'
                               }`}
@@ -934,7 +977,9 @@ export function HkFaanCalcModal({
                           <div
                             key={chip.id}
                             className={`flex items-center justify-between rounded-xl border px-2 py-1.5 text-xs font-bold ${
-                              cnt > 0
+                              chipDisabled
+                                ? 'cursor-not-allowed border-emerald-800 bg-emerald-900/40 text-emerald-300/50 opacity-40'
+                                : cnt > 0
                                 ? 'border-amber-400/70 bg-amber-400/15 text-amber-200'
                                 : 'border-emerald-700 bg-emerald-900/60 text-emerald-100'
                             }`}
@@ -949,7 +994,7 @@ export function HkFaanCalcModal({
                             <div className="flex items-center gap-1">
                               <button
                                 type="button"
-                                disabled={cnt <= 0}
+                                disabled={chipDisabled || cnt <= 0}
                                 onClick={() => handleBumpQuickChip(chip, -1)}
                                 className="h-5 w-5 rounded bg-emerald-800 text-white disabled:opacity-35"
                               >
@@ -960,7 +1005,7 @@ export function HkFaanCalcModal({
                               </span>
                               <button
                                 type="button"
-                                disabled={cnt >= chip.maxCount}
+                                disabled={chipDisabled || cnt >= chip.maxCount}
                                 onClick={() => handleBumpQuickChip(chip, 1)}
                                 className="h-5 w-5 rounded bg-amber-400 text-emerald-950 disabled:opacity-35"
                               >

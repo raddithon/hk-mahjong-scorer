@@ -25,7 +25,6 @@ export interface HkWinFlags {
   lastTile: boolean;
   kongDraw: boolean;
   robbingKong: boolean;
-  flowerDraw: boolean;
   heavenOrEarth: 'none' | 'heaven' | 'earth';
   allConcealedWait: boolean;
 }
@@ -67,7 +66,6 @@ export const DEFAULT_HK_WIN_FLAGS: HkWinFlags = {
   lastTile: false,
   kongDraw: false,
   robbingKong: false,
-  flowerDraw: false,
   heavenOrEarth: 'none',
   allConcealedWait: false,
 };
@@ -114,7 +112,7 @@ export function subscribeHkRuleOptions(listener: Listener): () => void {
 export function getHkRuleOptionsSnapshot(): string | null {
   if (typeof window === 'undefined') return null;
   try {
-    return window.localStorage.getItem(HK_RULE_OPTIONS_STORAGE_KEY);
+    return window.localStorage.getItem(HK_RULE_OPTIONS_STORAGE_KEY) ?? memoryFallbackRaw;
   } catch {
     return memoryFallbackRaw;
   }
@@ -164,13 +162,15 @@ export function parseHkRuleOptions(raw: string | null): HkRuleOptions {
 
 export function saveHkRuleOptions(next: HkRuleOptions): void {
   const serialized = JSON.stringify(next);
-  memoryFallbackRaw = serialized;
   if (typeof window !== 'undefined') {
     try {
       window.localStorage.setItem(HK_RULE_OPTIONS_STORAGE_KEY, serialized);
+      memoryFallbackRaw = null;
     } catch {
-      // Storage unavailable; keep in-memory fallback.
+      memoryFallbackRaw = serialized;
     }
+  } else {
+    memoryFallbackRaw = serialized;
   }
   emitRuleChange();
 }
@@ -381,9 +381,7 @@ function getBonusFlagItems(
   options: HkRuleOptions
 ): HkFaanItem[] {
   const items: HkFaanItem[] = [];
-  const effectiveFlowerDraw = options.countFlowers && flags.flowerDraw;
-  const effectiveSelfDraw =
-    flags.selfDraw || flags.kongDraw || effectiveFlowerDraw;
+  const effectiveSelfDraw = flags.selfDraw || flags.kongDraw;
 
   if (
     isClosedHand &&
@@ -397,9 +395,6 @@ function getBonusFlagItems(
   }
   if (flags.kongDraw) {
     items.push({ id: 'kong_draw', nameZh: '槓上開花', nameEn: 'Kong Bloom', faan: 1 });
-  }
-  if (effectiveFlowerDraw) {
-    items.push({ id: 'flower_draw', nameZh: '花上食糊', nameEn: 'Flower Bloom', faan: 1 });
   }
   if (flags.robbingKong && !effectiveSelfDraw) {
     items.push({ id: 'robbing_kong', nameZh: '搶槓', nameEn: 'Rob Kong', faan: 1 });
@@ -508,9 +503,7 @@ function scoreDecomposition(params: {
   const isSmallThreeDragons =
     dragonPungs.size === 2 && decomp.pairIdx >= 31 && decomp.pairIdx <= 33;
 
-  const effectiveFlowerDraw = options.countFlowers && flags.flowerDraw;
-  const effectiveSelfDraw =
-    flags.selfDraw || flags.kongDraw || effectiveFlowerDraw;
+  const effectiveSelfDraw = flags.selfDraw || flags.kongDraw;
   const isKanKanHu =
     allPungs && isClosedHand && (effectiveSelfDraw || flags.allConcealedWait);
 
@@ -584,7 +577,6 @@ function scoreDecomposition(params: {
     items.push(...getBonusFlagItems(flags, isClosedHand, options));
   } else {
     if (flags.kongDraw) items.push({ id: 'kong_draw', nameZh: '槓上開花', nameEn: 'Kong Bloom', faan: 1 });
-    if (effectiveFlowerDraw) items.push({ id: 'flower_draw', nameZh: '花上食糊', nameEn: 'Flower Bloom', faan: 1 });
     if (flags.lastTile) items.push({ id: 'last_tile', nameZh: '海底撈月', nameEn: 'Last Tile', faan: 1 });
   }
 

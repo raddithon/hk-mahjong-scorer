@@ -79,5 +79,3 @@ lib/
   storage.ts               # localStorage persistence helpers
   i18n.ts                  # zh-HK / EN strings
 ```
-EOF
-
